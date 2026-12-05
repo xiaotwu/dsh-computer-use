@@ -147,7 +147,7 @@ test('background flow: grant → screenshot → click maps pixels to points via 
     assert.match(access.value.text, /Notes: granted, tier "full"/)
     assert.match(access.value.text, /DeepSeek Harness: cannot be granted/)
     assert.match(access.value.text, /no application matches "Nope"/)
-    assert.equal(t.services.userQuestions.asked[0].questions[0].options.length, 1)
+    assert.equal(t.services.userQuestions.asked[0].questions[0].question, 'Allow DeepSeek to use Notes?', 'only what can be granted is asked')
 
     await assert.rejects(t.call('app_click', { app: 'Notes', coordinate: [10, 10] }), /SCREENSHOT_REQUIRED/)
     const shot = await t.call('app_screenshot', { app: 'Notes' })
@@ -174,12 +174,21 @@ test('tiers block typing in terminals and all input in browsers', async () => {
   } finally { t.restore() }
 })
 
-test('the user can pick a subset of apps; unpicked apps are not granted', async () => {
-  const t = await setup({ answer: q => q.id === 'cu-apps' ? ['Terminal'] : ['Allow for this conversation'] })
+test('one card, one answer: everything requested is allowed together or denied together', async () => {
+  let answer = 'Deny'
+  const t = await setup({ answer: () => [answer] })
   try {
-    const r = await t.call('request_access', { apps: ['Notes', 'Terminal'] })
-    assert.match(r.value.text, /Terminal: granted/)
-    assert.match(r.value.text, /Notes: the user did not allow it/)
+    const r = await t.call('request_access', { apps: ['Notes', 'Terminal'], clipboard_read: true, reason: 'tidy' })
+    const asked = t.services.userQuestions.asked.at(-1).questions
+    assert.equal(asked.length, 1, 'a single question')
+    assert.equal(asked[0].question, 'Allow DeepSeek to use Notes, Terminal?')
+    assert.deepEqual(asked[0].options.map(o => o.label), ['Allow for this conversation', 'Always allow', 'Deny'])
+    assert.match(asked[0].detail, /• Notes: Full control\.\n• Terminal: View, plain left-click[\s\S]*Also:\n• Read the clipboard[\s\S]*Reason: tidy/)
+    assert.match(r.value.text, /Notes: the user did not allow it[\s\S]*Terminal: the user did not allow it/)
+    assert.match(r.value.text, /Clipboard read: not allowed/)
+    answer = 'Allow for this conversation'
+    const ok = await t.call('request_access', { apps: ['Notes', 'Terminal'], clipboard_read: true })
+    assert.match(ok.value.text, /Clipboard read: granted[\s\S]*Notes: granted, tier "full"\.[\s\S]*Terminal: granted, tier "click"\./)
   } finally { t.restore() }
 })
 
@@ -306,7 +315,7 @@ test('live view: acting hides DSH behind a mini panel, consent shows it, the tur
     t.fake.calls.length = 0
     await t.call('request_access', { apps: ['Terminal'] })
     const vis = t.fake.calls.filter(c => c.method === 'appVisibility').map(c => c.params.hide)
-    assert.deepEqual(vis, [false, true], 'DSH shows for the consent card, then steps aside again')
+    assert.equal(vis.includes(false), false, 'a short access card is answered in the panel too; DSH is not brought forward')
 
     t.emit('turn/end', { reason: 'completed' })
     await settle()
@@ -365,7 +374,9 @@ test('system shortcuts and the clipboard need their own permission', async () =>
     const asked = t.services.userQuestions.asked.length
     const r = await t.call('request_access', { apps: [], clipboard_read: true, system_key_combos: true })
     const q = t.services.userQuestions.asked[asked].questions
-    assert.deepEqual(q.map(x => x.id), ['cu-extras'], 'only the extras are asked when no apps are requested')
+    assert.deepEqual(q.map(x => x.id), ['cu-access'])
+    assert.equal(q[0].question, 'Allow DeepSeek to use Read the clipboard, System shortcuts?', 'only the extras are asked when no apps are requested')
+    assert.deepEqual(q[0].options.map(o => o.label), ['Allow for this conversation', 'Deny'], '"always" is not offered for extras')
     assert.match(r.value.text, /Clipboard read: granted/)
     await t.call('read_clipboard', {})
     await t.call('app_key', { app: 'Notes', keys: 'cmd+q' })
@@ -465,7 +476,7 @@ test('full-screen control is given back when unused', async () => {
 
 test('every action is audited without its typed text, and settings can revoke grants', async () => {
   const { readFileSync } = await import('node:fs')
-  const t = await setup({ answer: q => q.id === 'cu-scope' ? ['Always allow'] : q.options.map(o => o.label) })
+  const t = await setup({ answer: () => ['Always allow'] })
   try {
     await t.call('request_access', { apps: ['Notes'] })
     await t.call('app_type', { app: 'Notes', text: 'my secret diary' })
@@ -509,7 +520,7 @@ test('blocked actions are shown on screen and marked in the card', async () => {
 })
 
 test('browsers are view-only unless full control is granted for one conversation', async () => {
-  const t = await setup({ answer: q => q.id === 'cu-scope' ? ['Always allow'] : q.options.map(o => o.label) })
+  const t = await setup({ answer: () => ['Always allow'] })
   try {
     await assert.rejects(t.call('request_access', { apps: ['Google Chrome'], browser_control: true }), /SITES_REQUIRED/)
     const r = await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['https://www.Example.com/path'] })
@@ -632,9 +643,8 @@ test('browser control is limited to approved sites; typed URLs and sensitive sit
   try {
     await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['example.com', 'paypal.com'], reason: 'test' })
     const card = t.services.userQuestions.asked.at(-1).questions
-    const sitesQ = card.find(q => q.id === 'cu-sites')
-    assert.deepEqual(sitesQ.options.map(o => o.label), ['example.com', 'paypal.com'])
-    assert.match(sitesQ.options[1].description, /Sensitive \(payments\)/)
+    assert.equal(card.length, 1)
+    assert.match(card[0].detail, /Also:\n• Full control of the browser[\s\S]*Sites where it may click and type[^\n]*:\n• example\.com\n• paypal\.com \(payments: every action still asks you first\)/)
     await t.call('app_screenshot', { app: 'Google Chrome' })
     const clicks = () => t.fake.calls.filter(c => c.method === 'click').length
 
@@ -973,7 +983,7 @@ test('plan: required with the first apps, shown on the card; off-plan apps and h
     await assert.rejects(t.call('request_access', { apps: ['Notes'] }), /PLAN_REQUIRED/)
     const r = await t.call('request_access', { apps: ['Notes'], reason: 'Tidy notes', plan: ['Open the shopping note in Notes', 'Delete the empty notes'] })
     assert.match(r.value.text, /Plan approved:\n1\. Open the shopping note in Notes\n2\. Delete the empty notes/)
-    assert.match(asked('cu-apps')[0].questions[0].detail, /Reason: Tidy notes\n\nDeepSeek's plan:\n1\. Open the shopping note/)
+    assert.match(asked('cu-access')[0].questions[0].detail, /Reason: Tidy notes\n\nDeepSeek's plan:\n1\. Open the shopping note/)
 
     await t.call('app_screenshot', { app: 'Notes' })
     t.fake.elementInfo = { role: 'AXButton', title: 'Delete' }
@@ -989,7 +999,7 @@ test('plan: required with the first apps, shown on the card; off-plan apps and h
     assert.deepEqual(off.options.map(o => o.label), ['Allow once', 'Deny'], 'off-plan steps are allowed one at a time')
 
     await t.call('request_access', { apps: ['Messages'], plan: ['Send the list to Ana in Messages'] })
-    const card = asked('cu-apps').at(-1).questions[0]
+    const card = asked('cu-access').at(-1).questions[0]
     assert.match(card.detail, /Not in the plan you approved earlier: Messages/)
     assert.match(card.detail, /3\. Send the list to Ana in Messages[\s\S]*New steps:\n\+ Send the list to Ana/)
     await t.call('app_click', { app: 'Notes', element: 'e2' })
@@ -1106,11 +1116,19 @@ test('live view: simple confirmations can be answered in the panel; DSH\'s card 
     t.fake.emit('event', { event: 'mini', action: 'takeover-cancel' })
     await assert.rejects(again, /ACTION_DECLINED/)
 
-    // Cards with several questions (access requests) still go to DSH, which comes forward.
-    t.services.userQuestions.ask = async (req) => ({ answers: req.questions.map(q => ({ id: q.id, selected: q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })) })
+    // The access card is one question too: it shows in the panel.
+    const access = t.call('request_access', { apps: ['Terminal'] })
+    await settle()
+    assert.match(t.fake.calls.findLast(c => c.method === 'mini').params.takeover.title, /允许 DeepSeek 使用 Terminal 吗？|Allow DeepSeek to use Terminal\?/)
+    t.fake.emit('event', { event: 'mini', action: 'takeover-done' })
+    assert.match((await access).value.text, /Terminal: granted/)
+
+    // A card longer than the panel shows goes to DSH, which comes forward: nothing approved is cut off.
+    t.services.userQuestions.ask = async (req) => ({ answers: req.questions.map(q => ({ id: q.id, selected: [q.options[0].label] })) })
     t.fake.calls.length = 0
-    await t.call('request_access', { apps: ['Terminal'] })
+    await t.call('request_access', { apps: ['Finder'], plan: Array.from({ length: 12 }, (_, i) => `Step ${i + 1}: sort the long list of files in Finder carefully`) })
     assert.ok(t.fake.calls.some(c => c.method === 'appVisibility' && c.params.hide === false))
+    assert.equal(t.fake.calls.some(c => c.method === 'mini' && c.params.takeover?.title?.includes('Finder')), false)
   } finally { t.restore() }
 })
 
@@ -1127,20 +1145,21 @@ test('language: English by default, Simplified Chinese when chosen, or following
       await t.call('app_click', { app: 'Notes', element: 'e1' }).catch(() => {})
       await settle()
       const card = t.services.userQuestions.asked.find(a => a.questions[0].id === 'cu-impact').questions[0]
-      const access = t.services.userQuestions.asked.find(a => a.questions[0].id === 'cu-apps').questions[0]
+      const access = t.services.userQuestions.asked.find(a => a.questions[0].id === 'cu-access').questions[0]
       const panel = t.fake.calls.findLast(c => c.method === 'mini').params
       return { card, access, panel, t }
     } finally { t.restore() }
   }
   const en = await run({ language: undefined }, '帮我整理备忘录')
   assert.equal(en.card.question, 'Allow DeepSeek to delete in Notes: “Delete”?', 'English by default, even when the user writes Chinese')
-  assert.equal(en.access.question, 'Allow DeepSeek to see and control these applications?')
+  assert.equal(en.access.question, 'Allow DeepSeek to use Notes?')
   assert.equal(en.panel.labels.stop, 'Stop')
 
   const zh = await run({ language: 'zh-CN' }, 'tidy my notes')
   assert.equal(zh.card.question, '允许 DeepSeek 在「Notes」中删除：「Delete」吗？')
-  assert.equal(zh.access.question, '允许 DeepSeek 查看并控制这些应用吗？')
-  assert.deepEqual(zh.access.options.map(o => o.description), ['完全控制。'])
+  assert.equal(zh.access.question, '允许 DeepSeek 使用 Notes 吗？')
+  assert.match(zh.access.detail, /^• Notes：?:? ?完全控制。/)
+  assert.deepEqual(zh.access.options.map(o => o.label), ['在这个对话中允许', '始终允许', '拒绝'])
   assert.equal(zh.panel.labels.stop, '停止')
 
   const auto = await run({ language: 'auto' }, 'tidy my notes')
@@ -1214,7 +1233,8 @@ test('browser control: a shared hosting domain is not offered as a site', async 
     await assert.rejects(t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['github.io'] }), /SITES_REQUIRED.*github\.io is too broad/)
     const r = await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['github.io', 'alice.github.io'] })
     assert.match(r.value.text, /Not offered, too broad: github\.io/)
-    const sites = t.services.userQuestions.asked.at(-1).questions.find(q => q.id === 'cu-sites')
-    assert.deepEqual(sites.options.map(o => o.label), ['alice.github.io'])
+    const detail = t.services.userQuestions.asked.at(-1).questions[0].detail
+    assert.match(detail, /• alice\.github\.io/)
+    assert.doesNotMatch(detail, /• github\.io/)
   } finally { t.restore() }
 })
