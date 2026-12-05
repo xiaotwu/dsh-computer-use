@@ -87,6 +87,7 @@ async function setup({ vision = true, answer, approve, config = {} } = {}) {
   }
   // DSH's one-click approval card, when the test composes it: approve(req) returns its outcome.
   if (approve) {
+    delete services.userQuestions // DSH's approval card is the fallback where questions cannot be asked
     services.approval = {
       asked: [],
       async request(req) { this.asked.push(req); return approve(req) },
@@ -381,7 +382,7 @@ test('system shortcuts and the clipboard need their own permission', async () =>
     const asked = t.services.userQuestions.asked.length
     const r = await t.call('request_access', { apps: [], clipboard_read: true, system_key_combos: true })
     const q = t.services.userQuestions.asked[asked].questions
-    assert.deepEqual(q.map(x => x.id), ['cu-access'])
+    assert.deepEqual(q.map(x => x.id), ['cu-access:c1'], 'the card id names the tool call')
     assert.equal(q[0].question, 'Allow DeepSeek to use Read the clipboard, System shortcuts?', 'only the extras are asked when no apps are requested')
     assert.deepEqual(q[0].options.map(o => o.label), ['Allow for this conversation', 'Deny'], '"always" is not offered for extras')
     assert.match(r.value.text, /Clipboard read: granted/)
@@ -588,11 +589,11 @@ test('records: shell guard is installed, consent waits long, typing into a non-t
 test('high-impact actions wait for the user: deny, once, or for this conversation', async () => {
   const { readFileSync } = await import('node:fs')
   let impactAnswer = 'Deny'
-  const t = await setup({ answer: q => q.id === 'cu-impact' ? [impactAnswer] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
+  const t = await setup({ answer: q => q.id.startsWith('cu-impact') ? [impactAnswer] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
   try {
     await t.call('request_access', { apps: ['Notes', 'Messages'] })
     await t.call('app_screenshot', { app: 'Notes' })
-    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-impact')
+    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-impact'))
 
     t.fake.elementInfo = { role: 'AXButton', title: 'Delete' }
     await assert.rejects(t.call('app_click', { app: 'Notes', element: 'e1' }), /ACTION_DECLINED.*delete “Delete” in Notes/)
@@ -624,7 +625,7 @@ test('high-impact actions wait for the user: deny, once, or for this conversatio
 
 test('sending in a chat app and send shortcuts are confirmed; the audit names what a click hit', async () => {
   const { readFileSync } = await import('node:fs')
-  const t = await setup({ answer: q => q.id === 'cu-impact' ? ['Deny'] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
+  const t = await setup({ answer: q => q.id.startsWith('cu-impact') ? ['Deny'] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
   try {
     await t.call('request_access', { apps: ['Messages', 'Notes'] })
     await t.call('app_screenshot', { app: 'Messages' })
@@ -646,7 +647,7 @@ test('sending in a chat app and send shortcuts are confirmed; the audit names wh
 
 test('browser control is limited to approved sites; typed URLs and sensitive sites are checked', async () => {
   let impact = 'Allow once'
-  const t = await setup({ answer: q => q.id === 'cu-impact' ? [impact] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
+  const t = await setup({ answer: q => q.id.startsWith('cu-impact') ? [impact] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
   try {
     await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['example.com', 'paypal.com'], reason: 'test' })
     const card = t.services.userQuestions.asked.at(-1).questions
@@ -678,7 +679,7 @@ test('browser control is limited to approved sites; typed URLs and sensitive sit
     await assert.rejects(t.call('app_type', { app: 'Google Chrome', text: 'how to reset a password' }), /SITE_NOT_ALLOWED.*search engine/)
     const nav = await t.call('app_type', { app: 'Google Chrome', text: 'example.com/docs\n' })
     assert.match(nav.value.text, /Typed into TextField “Address and search bar” and pressed Return/, 'submitting is not reported as a miss')
-    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-impact').length
+    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-impact')).length
     const before = asked()
     await t.call('app_type', { app: 'Google Chrome', text: `https://example.com/?q=${'x'.repeat(200)}` })
     assert.equal(asked(), before + 1, 'a URL carrying a lot of data asks first')
@@ -794,12 +795,12 @@ test('takeover: the card hands the step to the user, everything pauses, Done con
 })
 
 test('takeover without the live view uses a DSH card', async () => {
-  const t = await setup({ config: { liveView: false }, answer: q => q.id === 'cu-takeover' ? ['Done, continue'] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
+  const t = await setup({ config: { liveView: false }, answer: q => q.id.startsWith('cu-takeover') ? ['Done, continue'] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
   try {
     await t.call('request_access', { apps: ['Notes'] })
     const r = await t.call('hand_over_to_user', { app: 'Notes', instructions: 'Type the 6-digit code from your phone.' })
     const q = t.services.userQuestions.asked.at(-1).questions[0]
-    assert.deepEqual([q.id, q.question], ['cu-takeover', 'Please do this step yourself in Notes, then choose Done'])
+    assert.deepEqual([q.id, q.question], ['cu-takeover:c1', 'Please do this step yourself in Notes, then choose Done'])
     assert.match(q.detail, /6-digit code[\s\S]*never sees what you type/)
     assert.match(r.value.text, /finished/)
     assert.equal(t.tools.get('hand_over_to_user').timeoutMs, 30 * 60_000)
@@ -809,7 +810,7 @@ test('takeover without the live view uses a DSH card', async () => {
 test('suspected prompt injection: the model is warned, the user sees it, high-impact actions ask every time', async () => {
   const { readFileSync } = await import('node:fs')
   let pick = 1 // 0 = allow once, 1 = allow for the conversation (when offered)
-  const t = await setup({ answer: q => q.id === 'cu-impact' ? [q.options[Math.min(pick, q.options.length - 2)].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
+  const t = await setup({ answer: q => q.id.startsWith('cu-impact') ? [q.options[Math.min(pick, q.options.length - 2)].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
   try {
     t.fake.front = APPS.dsh
     t.emit('user/message', { content: [{ type: 'text', text: '帮我整理笔记' }], source: { kind: 'user' } })
@@ -821,7 +822,7 @@ test('suspected prompt injection: the model is warned, the user sees it, high-im
     // A delete allowed for the conversation before anything suspicious is read.
     t.fake.elementInfo = { role: 'AXButton', title: 'Delete' }
     await t.call('app_click', { app: 'Notes', element: 'e1' })
-    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-impact')
+    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-impact'))
     await t.call('app_click', { app: 'Notes', element: 'e1' })
     assert.equal(asked().length, 1, 'allowed for the conversation')
 
@@ -850,10 +851,10 @@ test('watch mode: acting in a sensitive app needs the user present; reading neve
   let watch = 'yes'
   const t = await setup({
     config: { supervisionMs: 300 },
-    answer: q => q.id === 'cu-watch' ? [watch === 'yes' ? q.options[0].label : q.options[1].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label],
+    answer: q => q.id.startsWith('cu-watch') ? [watch === 'yes' ? q.options[0].label : q.options[1].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label],
   })
   try {
-    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-watch')
+    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-watch'))
     t.fake.front = APPS.finder // the user is busy elsewhere: not watching the live view
     t.emit('turn/start', { turn: 1 })
     await t.call('request_access', { apps: ['Messages', 'Notes'] })
@@ -892,15 +893,15 @@ test('watch mode: no card when the user is watching the live view and active', a
     await t.call('request_access', { apps: ['Messages'] })
     await t.call('app_screenshot', { app: 'Messages' })
     await t.call('app_type', { app: 'Messages', text: 'hello' })
-    assert.equal(t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-watch').length, 0)
+    assert.equal(t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-watch')).length, 0)
     t.fake.idle = 900
     await t.call('app_type', { app: 'Messages', text: 'hello' })
-    assert.equal(t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-watch').length, 1, 'but asks if they have gone away')
+    assert.equal(t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-watch')).length, 1, 'but asks if they have gone away')
   } finally { t.restore() }
 })
 
 test('saving goes only to ordinary folders; executables are never downloaded; other downloads ask once', async () => {
-  const t = await setup({ answer: q => q.id === 'cu-impact' ? [q.options[0].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
+  const t = await setup({ answer: q => q.id.startsWith('cu-impact') ? [q.options[0].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
   try {
     await t.call('request_access', { apps: ['Notes', 'Google Chrome'], browser_control: true, sites: ['example.com'] })
     await t.call('app_screenshot', { app: 'Notes' })
@@ -934,10 +935,10 @@ test('saving goes only to ordinary folders; executables are never downloaded; ot
     t.fake.page = 'https://example.com/downloads'
     t.fake.pointInfo = { found: true, role: 'AXLink', title: 'Download for Mac', url: 'https://example.com/files/Setup.dmg', inWebArea: true }
     await assert.rejects(t.call('app_click', { app: 'Google Chrome', coordinate: [10, 10] }), /DOWNLOAD_BLOCKED.*Setup\.dmg/)
-    const before = t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-impact').length
+    const before = t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-impact')).length
     t.fake.pointInfo = { found: true, role: 'AXLink', title: 'Download', url: 'https://example.com/files/report.pdf', inWebArea: true }
     await t.call('app_click', { app: 'Google Chrome', coordinate: [10, 10] })
-    const asked = t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-impact')
+    const asked = t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-impact'))
     assert.equal(asked.length, before + 1, 'asked exactly once')
     assert.match(asked.at(-1).questions[0].question, /download in Google Chrome: “report\.pdf”/)
   } finally { t.restore() }
@@ -947,10 +948,10 @@ test('pace: a stuck click asks the user; stopping refuses it; a new turn starts 
   let go = true
   const t = await setup({
     config: { actionBudget: 4, loopRepeats: 3 },
-    answer: q => q.id === 'cu-pace' ? [go ? q.options[0].label : q.options[1].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label],
+    answer: q => q.id.startsWith('cu-pace') ? [go ? q.options[0].label : q.options[1].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label],
   })
   try {
-    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-pace')
+    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-pace'))
     t.emit('turn/start', { turn: 1 })
     await t.call('request_access', { apps: ['Notes'] })
     await t.call('app_screenshot', { app: 'Notes' })
@@ -983,10 +984,10 @@ test('plan: required with the first apps, shown on the card; off-plan apps and h
   let planAnswer = 'Approve plan'
   const t = await setup({
     config: { requirePlan: true },
-    answer: q => q.id === 'cu-impact' ? [q.options[0].label] : q.id === 'cu-plan' ? [planAnswer] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label],
+    answer: q => q.id.startsWith('cu-impact') ? [q.options[0].label] : q.id.startsWith('cu-plan') ? [planAnswer] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label],
   })
   try {
-    const asked = (id) => t.services.userQuestions.asked.filter(a => a.questions[0].id === id)
+    const asked = (id) => t.services.userQuestions.asked.filter(a => a.questions[0].id.split(':')[0] === id)
     await assert.rejects(t.call('request_access', { apps: ['Notes'] }), /PLAN_REQUIRED/)
     const r = await t.call('request_access', { apps: ['Notes'], reason: 'Tidy notes', plan: ['Open the shopping note in Notes', 'Delete the empty notes'] })
     assert.match(r.value.text, /Plan approved:\n1\. Open the shopping note in Notes\n2\. Delete the empty notes/)
@@ -1024,9 +1025,9 @@ test('plan: required with the first apps, shown on the card; off-plan apps and h
 
 test('data moving between apps: text read in one app asks before it is typed or pasted into another', async () => {
   let flowAnswer = 'Deny'
-  const t = await setup({ answer: q => q.id === 'cu-impact' ? [q.options.find(o => o.label === flowAnswer)?.label ?? q.options[0].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
+  const t = await setup({ answer: q => q.id.startsWith('cu-impact') ? [q.options.find(o => o.label === flowAnswer)?.label ?? q.options[0].label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
   try {
-    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-impact')
+    const asked = () => t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-impact'))
     t.fake.front = APPS.dsh // watching: no supervision card for Messages
     const secret = 'Hi Tom, the staging database password reset link is valid until Friday and the new account number for payroll is attached below for review.'
     await t.call('request_access', { apps: ['Messages', 'Notes'] })
@@ -1062,7 +1063,7 @@ test('data moving between apps: text read in one app asks before it is typed or 
 })
 
 test('data moving between apps: what the user wrote, and what a copy took from an app', async () => {
-  const t = await setup({ answer: q => q.id === 'cu-impact' ? ['Deny'] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
+  const t = await setup({ answer: q => q.id.startsWith('cu-impact') ? ['Deny'] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
   try {
     t.fake.front = APPS.dsh
     const note = 'Please remember to call the plumber on Tuesday morning about the leaking kitchen tap and the bathroom radiator valve.'
@@ -1073,7 +1074,7 @@ test('data moving between apps: what the user wrote, and what a copy took from a
     t.fake.extraText = undefined
     await t.call('app_screenshot', { app: 'Messages' })
     await t.call('app_type', { app: 'Messages', text: note })
-    assert.equal(t.services.userQuestions.asked.filter(a => a.questions[0].id === 'cu-impact').length, 0, 'the user gave this text')
+    assert.equal(t.services.userQuestions.asked.filter(a => a.questions[0].id.startsWith('cu-impact')).length, 0, 'the user gave this text')
 
     // Copied in Notes (never read as text), pasted into Messages.
     const copied = 'Quarterly figures: revenue grew eleven percent while operating costs fell three percent across all regional offices this year.'
@@ -1141,7 +1142,7 @@ test('live view: simple confirmations can be answered in the panel; DSH\'s card 
 
 test('language: English by default, Simplified Chinese when chosen, or following the user with "auto"', async () => {
   const run = async (config, message) => {
-    const t = await setup({ config, answer: q => q.id === 'cu-impact' ? [q.options.at(-1).label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
+    const t = await setup({ config, answer: q => q.id.startsWith('cu-impact') ? [q.options.at(-1).label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
     try {
       t.fake.front = APPS.dsh
       t.emit('user/message', { content: [{ type: 'text', text: message }], source: { kind: 'user' } })
@@ -1151,8 +1152,8 @@ test('language: English by default, Simplified Chinese when chosen, or following
       t.fake.elementInfo = { role: 'AXButton', title: 'Delete' }
       await t.call('app_click', { app: 'Notes', element: 'e1' }).catch(() => {})
       await settle()
-      const card = t.services.userQuestions.asked.find(a => a.questions[0].id === 'cu-impact').questions[0]
-      const access = t.services.userQuestions.asked.find(a => a.questions[0].id === 'cu-access').questions[0]
+      const card = t.services.userQuestions.asked.find(a => a.questions[0].id.startsWith('cu-impact')).questions[0]
+      const access = t.services.userQuestions.asked.find(a => a.questions[0].id.startsWith('cu-access')).questions[0]
       const panel = t.fake.calls.findLast(c => c.method === 'mini').params
       return { card, access, panel, t }
     } finally { t.restore() }
@@ -1251,7 +1252,6 @@ test('one-click cards: access, confirmations and full control use DSH\'s approva
   const t = await setup({ approve: () => outcome })
   try {
     const no = await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['example.com', 'paypal.com'], clipboard_read: true, reason: 'check out', plan: ['Read the cart in Chrome', 'Pay on paypal.com'] })
-    assert.equal(t.services.userQuestions.asked.length, 0, 'no question card with Submit')
     const req = t.services.approval.asked.at(-1)
     assert.equal(req.toolName, 'request_access')
     assert.equal(req.callId, 'c1', 'the card sits with the tool call in the conversation')
@@ -1278,7 +1278,6 @@ test('one-click cards: access, confirmations and full control use DSH\'s approva
     outcome = 'allowed-once'
     assert.match((await t.call('request_full_control', { reason: 'drag a file' })).value.text, /granted|held|control/i)
     assert.equal(t.services.approval.asked.at(-1).toolName, 'request_full_control')
-    assert.equal(t.services.userQuestions.asked.length, 0)
   } finally { t.restore() }
 })
 

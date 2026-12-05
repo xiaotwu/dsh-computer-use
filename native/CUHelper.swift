@@ -997,6 +997,26 @@ func focusAt(_ p: JSON) throws -> JSON {
     return ["focused": err == .success]
 }
 
+/// Press the web control under a point through accessibility. A browser can drop mouse events posted to a
+/// window that is not in front, so a click on a check box, radio button, button or link in a page is done
+/// this way when the control supports it. Returns pressed: false when there is nothing of that kind there.
+let pressableWebRoles: Set<String> = ["AXCheckBox", "AXRadioButton", "AXButton", "AXLink", "AXMenuItem", "AXDisclosureTriangle"]
+func pressAt(_ p: JSON) throws -> JSON {
+    let point = try pointFrom(p)
+    guard let pid = int(p["pid"]) else { throw HelperError("BAD_ARGS", "missing pid") }
+    var el: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid_t(pid)), Float(point.x), Float(point.y), &el) == .success, let el else {
+        return ["pressed": false]
+    }
+    let role = (axValue(el, kAXRoleAttribute) as String?) ?? ""
+    guard pressableWebRoles.contains(role) else { return ["pressed": false, "role": role] }
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(el, &names) == .success, let list = names as? [String], list.contains(kAXPressAction as String) else {
+        return ["pressed": false, "role": role]
+    }
+    return ["pressed": AXUIElementPerformAction(el, kAXPressAction as CFString) == .success, "role": role]
+}
+
 /// Screen rectangle of a run of characters inside a text element (where a word or link is).
 func axTextBounds(_ p: JSON) throws -> JSON {
     let (_, el) = try element(p)
@@ -2690,6 +2710,7 @@ func handle(_ method: String, _ p: JSON) throws -> Any {
     case "axInfo": return try axInfo(p)
     case "elementAt": return try elementAt(p)
     case "focusAt": return try focusAt(p)
+    case "pressAt": return try pressAt(p)
     case "pageURL": return try pageURL(p)
     case "browserPage": return try browserPage(p)
     case "browserTab": return try browserTab(p)
