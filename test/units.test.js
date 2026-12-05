@@ -331,3 +331,9 @@ test('audit tail reads only the end of a large log', async () => {
   const rows = new AuditLog({ file }).tail(3)
   assert.deepEqual(rows.map(r => r.n), [19999, 19998, 19997])
 })
+
+test('sites: shared hosting and country second-level domains are too broad to approve', async () => {
+  const { siteTooBroad } = await import('../lib/sites.js')
+  for (const s of ['github.io', '*.vercel.app', 'herokuapp.com', 'co.uk', 'com.cn', 'https://pages.dev/']) assert.equal(siteTooBroad(s), true, s)
+  for (const s of ['example.com', 'the-internet.herokuapp.com', 'alice.github.io', 'bbc.co.uk', 'localhost']) assert.equal(siteTooBroad(s), false, s)
+})

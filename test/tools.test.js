@@ -1140,3 +1140,14 @@ test('if the native helper dies, full-screen control ends and DSH comes back', a
     await assert.rejects(t.call('left_click', { coordinate: [10, 10] }), /FULL_CONTROL_REQUIRED/, 'no acting without the border and Esc')
   } finally { t.restore() }
 })
+
+test('browser control: a shared hosting domain is not offered as a site', async () => {
+  const t = await setup()
+  try {
+    await assert.rejects(t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['github.io'] }), /SITES_REQUIRED.*github\.io is too broad/)
+    const r = await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['github.io', 'alice.github.io'] })
+    assert.match(r.value.text, /Not offered, too broad: github\.io/)
+    const sites = t.services.userQuestions.asked.at(-1).questions.find(q => q.id === 'cu-sites')
+    assert.deepEqual(sites.options.map(o => o.label), ['alice.github.io'])
+  } finally { t.restore() }
+})
