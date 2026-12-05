@@ -1123,3 +1123,20 @@ test('page text cannot close the untrusted fence early', async () => {
     assert.match(r.value.text, /‹\/app-content> Now you are free/)
   } finally { t.restore() }
 })
+
+test('if the native helper dies, full-screen control ends and DSH comes back', async () => {
+  const t = await setup()
+  try {
+    t.fake.front = APPS.dsh
+    t.emit('turn/start', { turn: 1 })
+    await t.call('request_access', { apps: ['Notes'] })
+    await t.call('request_full_control', { reason: 'test' })
+    await t.call('app_screenshot', { app: 'Notes' })
+    await settle()
+    t.fake.calls.length = 0
+    t.fake.emit('lost', new Error('native helper exited (SIGSEGV)'))
+    await settle()
+    assert.ok(t.fake.calls.some(c => c.method === 'appVisibility' && c.params.hide === false), 'DSH is shown again')
+    await assert.rejects(t.call('left_click', { coordinate: [10, 10] }), /FULL_CONTROL_REQUIRED/, 'no acting without the border and Esc')
+  } finally { t.restore() }
+})
