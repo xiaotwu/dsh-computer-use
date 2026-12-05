@@ -311,3 +311,8 @@ test('audit: window titles are cut short and credentials masked', async () => {
   assert.ok(cut.startsWith('Stickies — 项目周会纪要') && cut.endsWith('…'))
   assert.equal(shortTitle('Login — password: hunter22'), 'Login — password: ***')
 })
+
+test('the plugin helper, which draws the panel, can never be granted', () => {
+  assert.match(classify({ name: 'cu-helper', path: '/Users/x/.dsh/node_modules/dsh-computer-use/bin/cu-helper' }).denied, /helper/)
+  assert.equal(classify({ name: 'Notes', bundleId: 'com.apple.Notes', path: '/System/Applications/Notes.app' }).tier, 'full')
+})
