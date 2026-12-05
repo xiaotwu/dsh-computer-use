@@ -749,9 +749,28 @@ let interactiveRoles: Set<String> = [
     "AXHeading", "AXSwitch", "AXToggle", "AXColorWell", "AXDateField",
 ]
 
-func axWindowFor(app: AXUIElement, windowFrame: CGRect?) -> AXUIElement? {
+/// The window server id of an accessibility window (private but stable API, used widely by window managers).
+@_silgen_name("_AXUIElementGetWindow")
+func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+/**
+ * The accessibility window for a window server id. Windows are matched by id: several windows of one app often
+ * share a frame (browser windows filling the screen), so the frame is only a fallback when ids are unavailable.
+ * Without an id: the first window.
+ */
+func axWindowFor(app: AXUIElement, windowId: Int?) -> AXUIElement? {
     let windows: [AXUIElement] = axValue(app, kAXWindowsAttribute) ?? []
-    guard let target = windowFrame else { return windows.first }
+    guard let windowId else { return windows.first }
+    var resolved = false
+    for w in windows {
+        var id: CGWindowID = 0
+        if _AXUIElementGetWindow(w, &id) == .success {
+            resolved = true
+            if id == CGWindowID(windowId) { return w }
+        }
+    }
+    if resolved { return nil } // ids work, and none is this window
+    guard let target = windowFrame(CGWindowID(windowId)) else { return windows.first }
     return windows.min(by: { a, b in
         let fa = axFrame(a) ?? .zero, fb = axFrame(b) ?? .zero
         func d(_ f: CGRect) -> Double { abs(f.minX - target.minX) + abs(f.minY - target.minY) + abs(f.width - target.width) + abs(f.height - target.height) }
@@ -771,8 +790,17 @@ func axFind(_ p: JSON) throws -> JSON {
     let maxVisit = max(100, int(p["maxVisit"]) ?? 4000)
     let app = AXUIElementCreateApplication(pid_t(pid))
     AXUIElementSetMessagingTimeout(app, 1.5)
-    let windowFrame = int(p["windowId"]).flatMap { windowFrame(CGWindowID($0)) }
-    let root: AXUIElement = bool(p["includeMenuBar"]) ? app : (axWindowFor(app: app, windowFrame: windowFrame) ?? app)
+    let root: AXUIElement
+    if bool(p["includeMenuBar"]) {
+        root = app
+    } else if let id = int(p["windowId"]) {
+        guard let w = axWindowFor(app: app, windowId: id) else { throw HelperError("WINDOW_NOT_FOUND", "window \(id) is not available to accessibility (closed, or on another Space)") }
+        root = w
+    } else {
+        root = axWindowFor(app: app, windowId: nil) ?? app
+    }
+    // Browsers: make sure the page's tree exists, so controls inside the page can be found.
+    if bool(p["web"]) { _ = ensureWebTree(app, pid: pid_t(pid)) { browserWebArea(root) } }
 
     var results: [JSON] = []
     var queue: [(AXUIElement, Int)] = [(root, 0)]
@@ -999,17 +1027,8 @@ func sessionState() -> JSON {
 }
 
 /// The page a browser window shows: the URL of its web area, else the address bar's text.
-func pageURL(_ p: JSON) throws -> JSON {
-    guard let pid = int(p["pid"]) else { throw HelperError("BAD_ARGS", "missing pid") }
-    let app = AXUIElementCreateApplication(pid_t(pid))
-    AXUIElementSetMessagingTimeout(app, 1.5)
-    // Chromium-based browsers build their accessibility tree only when asked.
-    if AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success { usleep(150_000) }
-    let frame = int(p["windowId"]).flatMap { windowFrame(CGWindowID($0)) }
-    let focusedWindow: AXUIElement? = axValue(app, kAXFocusedWindowAttribute)
-    guard let window = frame != nil ? axWindowFor(app: app, windowFrame: frame) : (focusedWindow ?? axWindowFor(app: app, windowFrame: nil)) else {
-        return ["found": false]
-    }
+/** The address of the page a browser window shows, read from its web area (or else its address field). */
+func findPageURL(_ window: AXUIElement) -> JSON? {
     var queue: [(AXUIElement, Int)] = [(window, 0)]
     var visited = 0
     var address: String?
@@ -1027,10 +1046,283 @@ func pageURL(_ p: JSON) throws -> JSON {
                 address = axValue(el, kAXValueAttribute) as String?
             }
         }
-        if depth < 14 { queue.append(contentsOf: ((axValue(el, kAXChildrenAttribute) as [AXUIElement]?) ?? []).map { ($0, depth + 1) }) }
+        if depth < 16 { queue.append(contentsOf: ((axValue(el, kAXChildrenAttribute) as [AXUIElement]?) ?? []).map { ($0, depth + 1) }) }
     }
     if let address, !address.isEmpty { return ["found": true, "url": address, "source": "address"] }
-    return ["found": false]
+    return nil
+}
+
+func pageURL(_ p: JSON) throws -> JSON {
+    guard let pid = int(p["pid"]) else { throw HelperError("BAD_ARGS", "missing pid") }
+    let app = AXUIElementCreateApplication(pid_t(pid))
+    AXUIElementSetMessagingTimeout(app, 1.5)
+    let focusedWindow: AXUIElement? = axValue(app, kAXFocusedWindowAttribute)
+    guard let window = int(p["windowId"]) != nil ? axWindowFor(app: app, windowId: int(p["windowId"])) : (focusedWindow ?? axWindowFor(app: app, windowId: nil)) else {
+        return ["found": false]
+    }
+    return ensureWebTree(app, pid: pid_t(pid)) { findPageURL(window) } ?? ["found": false]
+}
+
+// MARK: - Browsers: reading the page, tabs, opening a URL
+
+var webTreeRequested = Set<pid_t>()
+let webTreeLock = NSLock()
+
+/**
+ * Some browsers and web-based desktop apps build the accessibility tree of their pages only when an assistive
+ * app asks: some answer AXManualAccessibility, others AXEnhancedUserInterface (which may report an error yet
+ * turns the tree on, about a second later). When `find` finds nothing, ask once per process and wait for it.
+ */
+func ensureWebTree<T>(_ app: AXUIElement, pid: pid_t, _ find: () -> T?) -> T? {
+    if let found = find() { return found }
+    webTreeLock.lock()
+    let first = webTreeRequested.insert(pid).inserted
+    webTreeLock.unlock()
+    guard first else { return nil }
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    for _ in 0..<30 {
+        usleep(100_000)
+        if let found = find() { return found }
+    }
+    return nil
+}
+
+func browserWindow(_ p: JSON) throws -> (AXUIElement, AXUIElement, pid_t) {
+    guard AXIsProcessTrusted() else {
+        throw HelperError("ACCESSIBILITY_DENIED", "Accessibility access is off. Grant it to DeepSeek Harness in System Settings → Privacy & Security → Accessibility.")
+    }
+    guard let pid = int(p["pid"]) else { throw HelperError("BAD_ARGS", "missing pid") }
+    let app = AXUIElementCreateApplication(pid_t(pid))
+    AXUIElementSetMessagingTimeout(app, 2.0)
+    let focusedWindow: AXUIElement? = axValue(app, kAXFocusedWindowAttribute)
+    guard let window = int(p["windowId"]) != nil ? axWindowFor(app: app, windowId: int(p["windowId"])) : (focusedWindow ?? axWindowFor(app: app, windowId: nil)) else {
+        throw HelperError("NO_WINDOW", "the browser has no open window")
+    }
+    return (app, window, pid_t(pid))
+}
+
+/**
+ * The window's tabs, outside the page: tab buttons (subrole AXTabButton, which some browsers keep in the toolbar),
+ * or else the first tab group whose children are tabs.
+ */
+func browserTabs(_ window: AXUIElement) -> [AXUIElement] {
+    var queue: [(AXUIElement, Int)] = [(window, 0)]
+    var visited = 0
+    var buttons: [AXUIElement] = []
+    var strip: [AXUIElement] = []
+    while !queue.isEmpty, visited < 1500 {
+        let (el, depth) = queue.removeFirst()
+        visited += 1
+        let role: String = axValue(el, kAXRoleAttribute) ?? ""
+        if role == "AXWebArea" { continue }
+        if (axValue(el, kAXSubroleAttribute) as String?) == "AXTabButton" { buttons.append(el); continue }
+        if role == "AXTabGroup", strip.isEmpty {
+            let kids: [AXUIElement] = axValue(el, kAXChildrenAttribute) ?? []
+            strip = kids.filter { ["AXRadioButton", "AXTab"].contains((axValue($0, kAXRoleAttribute) as String?) ?? "") }
+        }
+        if depth < 9 { queue.append(contentsOf: ((axValue(el, kAXChildrenAttribute) as [AXUIElement]?) ?? []).map { ($0, depth + 1) }) }
+    }
+    return buttons.isEmpty ? strip : buttons
+}
+
+func tabSelected(_ tab: AXUIElement) -> Bool {
+    if let v: NSNumber = axValue(tab, kAXValueAttribute), v.intValue == 1 { return true }
+    if let s: Bool = axValue(tab, kAXSelectedAttribute), s { return true }
+    return false
+}
+
+/** A tab's title: its own title or description, or the text inside the tab button. */
+func tabTitle(_ tab: AXUIElement) -> String {
+    if let t = shortText(axValue(tab, kAXTitleAttribute) as Any?, 120) ?? shortText(axValue(tab, kAXDescriptionAttribute) as Any?, 120) { return t }
+    for kid in (axValue(tab, kAXChildrenAttribute) as [AXUIElement]?) ?? [] where (axValue(kid, kAXRoleAttribute) as String?) == "AXStaticText" {
+        if let t = shortText(axValue(kid, kAXValueAttribute) as Any?, 120) { return t }
+    }
+    return ""
+}
+
+/** The page shown in the window: the outermost web area. */
+func browserWebArea(_ window: AXUIElement) -> AXUIElement? {
+    var queue: [(AXUIElement, Int)] = [(window, 0)]
+    var visited = 0
+    while !queue.isEmpty, visited < 4000 {
+        let (el, depth) = queue.removeFirst()
+        visited += 1
+        if (axValue(el, kAXRoleAttribute) as String?) == "AXWebArea" { return el }
+        if depth < 16 { queue.append(contentsOf: ((axValue(el, kAXChildrenAttribute) as [AXUIElement]?) ?? []).map { ($0, depth + 1) }) }
+    }
+    return nil
+}
+
+/**
+ * The page as text in reading order: headings marked with #, links as [text](url), form controls in brackets,
+ * table rows with | between cells. Password fields never show their value.
+ */
+final class PageText {
+    var out = ""
+    var visited = 0
+    var truncated = false
+    let limit: Int
+    init(limit: Int) { self.limit = limit }
+
+    func add(_ s: String) {
+        guard !truncated, !s.isEmpty else { return }
+        if out.count + s.count > limit {
+            out += String(s.prefix(max(0, limit - out.count)))
+            truncated = true
+        } else {
+            out += s
+        }
+    }
+    func line() { if !out.isEmpty, !out.hasSuffix("\n") { add("\n") } }
+    func clean(_ s: String?) -> String { (s ?? "").replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces) }
+
+    /** All the text inside an element (a heading's or a link's words). */
+    func inner(_ el: AXUIElement, _ depth: Int = 0) -> String {
+        if depth > 12 { return "" }
+        let role: String = axValue(el, kAXRoleAttribute) ?? ""
+        if role == "AXStaticText" { return clean(axValue(el, kAXValueAttribute) as String?) }
+        if role == "AXImage" { return clean(axValue(el, kAXDescriptionAttribute) as String?) }
+        let kids: [AXUIElement] = axValue(el, kAXChildrenAttribute) ?? []
+        return kids.map { inner($0, depth + 1) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    func label(_ el: AXUIElement) -> String {
+        let t = clean(axValue(el, kAXTitleAttribute) as String?)
+        if !t.isEmpty { return t }
+        let d = clean(axValue(el, kAXDescriptionAttribute) as String?)
+        if !d.isEmpty { return d }
+        let i = inner(el)
+        if !i.isEmpty { return i }
+        return clean(axValue(el, kAXPlaceholderValueAttribute) as String?)
+    }
+
+    func walk(_ el: AXUIElement, _ depth: Int) {
+        if truncated || visited > 30000 || depth > 80 { return }
+        visited += 1
+        let role: String = axValue(el, kAXRoleAttribute) ?? ""
+        let subrole: String = axValue(el, kAXSubroleAttribute) ?? ""
+        switch role {
+        case "AXStaticText":
+            let v = clean(axValue(el, kAXValueAttribute) as String?)
+            if !v.isEmpty { add(out.isEmpty || out.hasSuffix("\n") || out.hasSuffix(" ") ? v : " \(v)") }
+            return
+        case "AXHeading":
+            let level = (axValue(el, kAXValueAttribute) as NSNumber?)?.intValue ?? 2
+            let text = label(el)
+            if !text.isEmpty { line(); add("\(String(repeating: "#", count: max(1, min(6, level)))) \(text)\n") }
+            return
+        case "AXLink":
+            let text = label(el)
+            let url = (axValue(el, kAXURLAttribute) as URL?)?.absoluteString ?? ""
+            if !text.isEmpty || !url.isEmpty { add(" [\(text.isEmpty ? "link" : text)](\(url)) ") }
+            return
+        case "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField":
+            let name = label(el)
+            if subrole == "AXSecureTextField" {
+                add(" [password field\(name.isEmpty ? "" : " “\(name)”")] ")
+            } else {
+                let v = shortText(axValue(el, kAXValueAttribute) as Any?, 200) ?? ""
+                add(" [field\(name.isEmpty ? "" : " “\(name)”")\(v.isEmpty ? "" : ": \(clean(v))")] ")
+            }
+            return
+        case "AXButton", "AXPopUpButton", "AXMenuButton":
+            let name = label(el)
+            if !name.isEmpty { add(" [button: \(name)] ") }
+            return
+        case "AXCheckBox", "AXRadioButton":
+            let on = (axValue(el, kAXValueAttribute) as NSNumber?)?.intValue == 1
+            add(" [\(role == "AXCheckBox" ? "checkbox" : "option") \(on ? "☑" : "☐") \(label(el))] ")
+            return
+        case "AXImage":
+            let d = clean(axValue(el, kAXDescriptionAttribute) as String?)
+            if !d.isEmpty { add(" [image: \(d)] ") }
+            return
+        case "AXColumn":
+            return // the same cells as the rows
+        case "AXTable", "AXOutline":
+            let rows: [AXUIElement] = axValue(el, kAXRowsAttribute) ?? []
+            if !rows.isEmpty {
+                line()
+                for r in rows { walk(r, depth + 1) }
+                line()
+                return
+            }
+        case "AXRow":
+            line()
+            let cells: [AXUIElement] = axValue(el, kAXChildrenAttribute) ?? []
+            add("| " + cells.map { label($0) }.joined(separator: " | ") + " |")
+            line()
+            return
+        default:
+            break
+        }
+        let kids: [AXUIElement] = axValue(el, kAXChildrenAttribute) ?? []
+        let block = ["AXGroup", "AXList", "AXParagraph", "AXTable", "AXWebArea", "AXSection", "AXArticle"].contains(role) || subrole == "AXDocumentArticle"
+        for k in kids { walk(k, depth + 1) }
+        if block || role == "AXListItem" || subrole.hasPrefix("AXLandmark") { line() }
+    }
+}
+
+func browserPage(_ p: JSON) throws -> JSON {
+    let (app, window, pid) = try browserWindow(p)
+    let tabs = browserTabs(window)
+    var out: JSON = [
+        "windowTitle": shortText(axValue(window, kAXTitleAttribute) as Any?, 200) ?? "",
+        "tabs": tabs.map { ["title": tabTitle($0), "selected": tabSelected($0)] as JSON },
+    ]
+    guard let web = ensureWebTree(app, pid: pid, { browserWebArea(window) }) else { out["found"] = false; return out }
+    out["found"] = true
+    if let url: URL = axValue(web, kAXURLAttribute) { out["url"] = url.absoluteString }
+    out["title"] = shortText(axValue(web, kAXTitleAttribute) as Any?, 200) ?? shortText(axValue(web, kAXDescriptionAttribute) as Any?, 200) ?? ""
+    if !bool(p["textOnly"]) {
+        let reader = PageText(limit: max(1000, min(200_000, int(p["limit"]) ?? 20_000)))
+        reader.walk(web, 0)
+        out["text"] = reader.out
+        out["truncated"] = reader.truncated
+    }
+    return out
+}
+
+func browserTab(_ p: JSON) throws -> JSON {
+    let (_, window, _) = try browserWindow(p)
+    guard let index = int(p["index"]) else { throw HelperError("BAD_ARGS", "missing index") }
+    let tabs = browserTabs(window)
+    guard index >= 1, index <= tabs.count else { throw HelperError("TAB_NOT_FOUND", "the window has \(tabs.count) tab(s); there is no tab \(index)") }
+    let err = AXUIElementPerformAction(tabs[index - 1], kAXPressAction as CFString)
+    guard err == .success else { throw HelperError("AX_ACTION_FAILED", "switching tabs failed (AXError \(err.rawValue))") }
+    usleep(250_000)
+    return ["title": tabTitle(tabs[index - 1]), "count": tabs.count]
+}
+
+/** Open a web address in a browser, without bringing it forward. Browsers open it in a new tab. */
+func openURL(_ p: JSON) throws -> JSON {
+    guard let raw = str(p["url"]), let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+        throw HelperError("BAD_ARGS", "only http and https addresses can be opened")
+    }
+    guard let bundleId = str(p["bundleId"]), let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else {
+        throw HelperError("APP_NOT_FOUND", "browser not found")
+    }
+    let activate = bool(p["activate"])
+    let before = NSWorkspace.shared.frontmostApplication
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = activate
+    let browser: NSRunningApplication = try blocking {
+        try await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config)
+    }
+    // Some browsers come forward on their own: give the user back the app they were using.
+    var restored = false
+    if !activate, let before, before.processIdentifier != browser.processIdentifier {
+        for _ in 0..<15 {
+            usleep(100_000)
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == browser.processIdentifier {
+                _ = onMain { before.activate(options: []) }
+                restored = true
+                break
+            }
+        }
+    }
+    return ["opened": true, "restoredFocus": restored]
 }
 
 func axPress(_ p: JSON) throws -> JSON {
@@ -1160,8 +1452,7 @@ func raiseWindow(_ p: JSON) throws -> JSON {
     if running.isHidden { running.unhide() }
     let app = AXUIElementCreateApplication(running.processIdentifier)
     AXUIElementSetMessagingTimeout(app, 1)
-    let target = int(p["windowId"]).flatMap { windowFrame(CGWindowID($0)) }
-    if let window = axWindowFor(app: app, windowFrame: target) {
+    if let window = axWindowFor(app: app, windowId: int(p["windowId"])) {
         if let minimized: Bool = axValue(window, kAXMinimizedAttribute), minimized {
             AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         }
@@ -2400,6 +2691,9 @@ func handle(_ method: String, _ p: JSON) throws -> Any {
     case "elementAt": return try elementAt(p)
     case "focusAt": return try focusAt(p)
     case "pageURL": return try pageURL(p)
+    case "browserPage": return try browserPage(p)
+    case "browserTab": return try browserTab(p)
+    case "openURL": return try openURL(p)
     case "axTextBounds": return try axTextBounds(p)
     case "session": return sessionState()
     case "userIdle": return userIdle()
