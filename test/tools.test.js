@@ -59,7 +59,7 @@ class FakeHelper extends EventEmitter {
 let currentFake = { request: async () => ({}) }
 Helper.prototype.request = function (...a) { return currentFake.request(...a) }
 
-async function setup({ vision = true, answer, config = {} } = {}) {
+async function setup({ vision = true, answer, approve, config = {} } = {}) {
   const { apply } = await import('../lib/index.js')
   const tools = new Map()
   const sections = []
@@ -84,6 +84,13 @@ async function setup({ vision = true, answer, config = {} } = {}) {
         return { answers: req.questions.map(q => ({ id: q.id, selected: answer ? answer(q) : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })) }
       },
     },
+  }
+  // DSH's one-click approval card, when the test composes it: approve(req) returns its outcome.
+  if (approve) {
+    services.approval = {
+      asked: [],
+      async request(req) { this.asked.push(req); return approve(req) },
+    }
   }
   const listeners = []
   const guards = []
@@ -1236,5 +1243,69 @@ test('browser control: a shared hosting domain is not offered as a site', async 
     const detail = t.services.userQuestions.asked.at(-1).questions[0].detail
     assert.match(detail, /• alice\.github\.io/)
     assert.doesNotMatch(detail, /• github\.io/)
+  } finally { t.restore() }
+})
+
+test('one-click cards: access, confirmations and full control use DSH\'s approval card when it is there', async () => {
+  let outcome = 'rejected'
+  const t = await setup({ approve: () => outcome })
+  try {
+    const no = await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['example.com', 'paypal.com'], clipboard_read: true, reason: 'check out', plan: ['Read the cart in Chrome', 'Pay on paypal.com'] })
+    assert.equal(t.services.userQuestions.asked.length, 0, 'no question card with Submit')
+    const req = t.services.approval.asked.at(-1)
+    assert.equal(req.toolName, 'request_access')
+    assert.equal(req.callId, 'c1', 'the card sits with the tool call in the conversation')
+    assert.equal(req.displayReason.en,
+      'Allow DeepSeek to use Google Chrome (view only)? It may click and type only on example.com, paypal.com (payments: every action still asks you first); other sites stay view-only. ' +
+      'Also: Read the clipboard. Reason: check out DeepSeek\'s plan: 1. Read the cart in Chrome 2. Pay on paypal.com')
+    assert.match(no.value.text, /Google Chrome: the user did not allow it/)
+    assert.match(no.value.text, /Clipboard read: not allowed/)
+
+    outcome = 'allowed-once'
+    const yes = await t.call('request_access', { apps: ['Google Chrome', 'Notes'], browser_control: true, sites: ['example.com'], plan: ['Read the cart in Chrome'] })
+    assert.match(yes.value.text, /Google Chrome: granted, tier "full" \(browser control, this conversation only\)/)
+    assert.match(yes.value.text, /Notes: granted, tier "full"\./)
+    assert.doesNotMatch(yes.value.text, /\(always\)/, 'the one-click card grants for this conversation')
+
+    await t.call('app_screenshot', { app: 'Notes' })
+    t.fake.elementInfo = { role: 'AXButton', title: 'Delete' }
+    outcome = 'rejected'
+    await assert.rejects(t.call('app_click', { app: 'Notes', element: 'e1' }), /ACTION_DECLINED/)
+    assert.match(t.services.approval.asked.at(-1).displayReason.en, /^⚠️ Not in the plan you approved\. Allow DeepSeek to delete in Notes: “Delete”\?/)
+    outcome = 'allowed-once'
+    assert.match((await t.call('app_click', { app: 'Notes', element: 'e1' })).value.text, /Pressed e1/)
+
+    outcome = 'allowed-once'
+    assert.match((await t.call('request_full_control', { reason: 'drag a file' })).value.text, /granted|held|control/i)
+    assert.equal(t.services.approval.asked.at(-1).toolName, 'request_full_control')
+    assert.equal(t.services.userQuestions.asked.length, 0)
+  } finally { t.restore() }
+})
+
+test('one-click cards: while acting, the access card is in the panel too, with "always" as its middle button', async () => {
+  const pending = []
+  let hold = false
+  const t = await setup({ approve: (req) => hold
+    ? new Promise(resolve => { pending.push(req); req.signal?.addEventListener('abort', () => resolve('cancelled'), { once: true }) })
+    : 'allowed-once' })
+  try {
+    t.fake.front = APPS.dsh
+    t.emit('user/message', { content: [{ type: 'text', text: 'tidy my notes' }], source: { kind: 'user' } })
+    t.emit('turn/start', { turn: 1 })
+    await t.call('request_access', { apps: ['Notes'] })
+    await t.call('app_screenshot', { app: 'Notes' })
+    await settle()
+
+    hold = true
+    t.fake.calls.length = 0
+    const access = t.call('request_access', { apps: ['Finder'], plan: ['Sort the downloads in Finder'] })
+    await settle()
+    const panel = t.fake.calls.findLast(c => c.method === 'mini').params
+    assert.equal(panel.takeover.title, 'Allow DeepSeek to use Finder (full control)?')
+    assert.match(panel.takeover.text, /• Finder: Full control\.[\s\S]*Sort the downloads in Finder/)
+    assert.deepEqual([panel.takeover.done, panel.takeover.middle, panel.takeover.cancel], ['Allow', 'Always allow', 'Deny'])
+    t.fake.emit('event', { event: 'mini', action: 'takeover-middle' })
+    assert.match((await access).value.text, /Finder: granted, tier "full" \(always\)/)
+    assert.equal(pending.at(-1).signal.aborted, true, 'the card in DSH was withdrawn')
   } finally { t.restore() }
 })
