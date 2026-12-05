@@ -102,11 +102,14 @@ test('shell guard: desktop drivers, AppleScript, screen capture and clipboard re
   const { createShellGuard, shellViolation } = await import('../lib/shell-guard.js')
   for (const c of ['cua-driver click --pid 1', '~/.local/bin/cua-driver snapshot', 'ls && cua-driver list', 'echo $(osascript -e "x")',
     '/usr/bin/osascript -e x', 'sudo screencapture -x a.png', 'pbpaste | head', 'open -a CuaDriver', 'shortcuts run Foo',
-    'python3 -c "import pyautogui"', 'env FOO=1 cliclick c:1,1', 'FOO=1 osascript x', 'x=$(pbpaste)']) {
+    'python3 -c "import pyautogui"', 'env FOO=1 cliclick c:1,1', 'FOO=1 osascript x', 'x=$(pbpaste)',
+    'bash -c "osascript -e x"', "sh -lc 'screencapture a.png'", '"osascript" -e x', 'eval "pbpaste"', '\\osascript -e x',
+    'python3 -c "Quartz.CGEventPostToPid(1, e)"', 'osacompile -o a.app x.scpt', 'ffmpeg -f avfoundation -i 1 out.mp4',
+    'swift -e "CGWindowListCreateImage(r, o, 0, [])"']) {
     assert.ok(shellViolation(c), `should refuse: ${c}`)
   }
   for (const c of ['cat ~/.agents/skills/cua-driver/SKILL.md', 'grep -r osascript docs/', 'ls screencapture-notes', 'echo hi | pbcopy',
-    'git log', 'npm test', 'rg pbpaste src/ --count']) {
+    'git log', 'npm test', 'rg pbpaste src/ --count', 'echo "use osascript carefully"', 'git commit -m "osascript note"', 'bash -c "npm test"']) {
     assert.equal(shellViolation(c), undefined, `should allow: ${c}`)
   }
   const denied = []
@@ -212,6 +215,10 @@ test('files: dangerous save locations and types, folders, downloads', async () =
   assert.equal(classifyDownload('https://x.com/file.pkg?x=1').kind, 'blocked')
   assert.equal(classifyDownload('https://x.com/report.pdf').kind, 'confirm')
   assert.equal(classifyDownload('https://x.com/page'), undefined)
+  assert.equal(classifyDownload('https://x.com/a%E0%A4%A.pdf').kind, 'confirm', 'a malformed escape does not throw')
+  assert.deepEqual(classifyDownload('https://x.com/get?file=setup.dmg'), { kind: 'blocked', name: 'setup.dmg' })
+  for (const f of ['a.bat', 'b.ps1', 'c.shortcut', 'd.appimage', 'e.crx']) assert.equal(classifyDownload(`https://x.com/${f}`).kind, 'blocked', f)
+  assert.equal(classifyDownload('https://x.com/page?id=3'), undefined)
   assert.equal(isSaveField({ role: 'AXTextField', title: '存储为' }), true)
   assert.equal(isSaveField({ role: 'AXTextField', description: 'Username' }), false)
   assert.equal(isSaveButton({ control: { role: 'AXButton', title: '存储' } }), true)
