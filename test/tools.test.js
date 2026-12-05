@@ -192,7 +192,7 @@ test('one card, one answer: everything requested is allowed together or denied t
     assert.equal(asked[0].question, 'Allow DeepSeek to use Notes, Terminal?')
     assert.deepEqual(asked[0].options.map(o => o.label), ['Allow for this conversation', 'Always allow', 'Deny'])
     assert.equal(asked[0].options[2].description, 'Recommended: Notes, Terminal did not come up in your request', 'apps the user never mentioned: deny is recommended')
-    assert.match(asked[0].detail, /• Notes: Full control\.\n• Terminal: View, plain left-click[\s\S]*Also:\n• Read the clipboard[\s\S]*Reason: tidy/)
+    assert.equal(asked[0].detail, '• Notes — full control\n• Terminal — click and scroll only\nAlso: Read the clipboard.\nReason: tidy')
     assert.match(r.value.text, /Notes: the user did not allow it[\s\S]*Terminal: the user did not allow it/)
     assert.match(r.value.text, /Clipboard read: not allowed/)
     answer = 'Allow for this conversation'
@@ -653,7 +653,7 @@ test('browser control is limited to approved sites; typed URLs and sensitive sit
     await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['example.com', 'paypal.com'], reason: 'test' })
     const card = t.services.userQuestions.asked.at(-1).questions
     assert.equal(card.length, 1)
-    assert.match(card[0].detail, /Also:\n• Full control of the browser[\s\S]*Sites where it may click and type[^\n]*:\n• example\.com\n• paypal\.com \(payments: every action still asks you first\)/)
+    assert.match(card[0].detail, /^• Google Chrome — click and type on example\.com, paypal\.com \(payments: every action still asks you first\); other sites view only\nReason: test$/)
     await t.call('app_screenshot', { app: 'Google Chrome' })
     const clicks = () => t.fake.calls.filter(c => c.method === 'click').length
 
@@ -992,7 +992,7 @@ test('plan: required with the first apps, shown on the card; off-plan apps and h
     await assert.rejects(t.call('request_access', { apps: ['Notes'] }), /PLAN_REQUIRED/)
     const r = await t.call('request_access', { apps: ['Notes'], reason: 'Tidy notes', plan: ['Open the shopping note in Notes', 'Delete the empty notes'] })
     assert.match(r.value.text, /Plan approved:\n1\. Open the shopping note in Notes\n2\. Delete the empty notes/)
-    assert.match(asked('cu-access')[0].questions[0].detail, /Reason: Tidy notes\n\nDeepSeek's plan:\n1\. Open the shopping note/)
+    assert.match(asked('cu-access')[0].questions[0].detail, /Reason: Tidy notes\nDeepSeek's plan:\n1\. Open the shopping note/)
 
     await t.call('app_screenshot', { app: 'Notes' })
     t.fake.elementInfo = { role: 'AXButton', title: 'Delete' }
@@ -1167,7 +1167,7 @@ test('language: English by default, Simplified Chinese when chosen, or following
   const zh = await run({ language: 'zh-CN' }, 'tidy my notes')
   assert.equal(zh.card.question, '允许 DeepSeek 在「Notes」中删除：「Delete」吗？')
   assert.equal(zh.access.question, '允许 DeepSeek 使用 Notes 吗？')
-  assert.match(zh.access.detail, /^• Notes：?:? ?完全控制。/)
+  assert.match(zh.access.detail, /^• Notes — 完全控制/)
   assert.deepEqual(zh.access.options.map(o => o.label), ['在这个对话中允许', '始终允许', '拒绝'])
   assert.equal(zh.panel.labels.stop, '停止')
 
@@ -1243,8 +1243,8 @@ test('browser control: a shared hosting domain is not offered as a site', async 
     const r = await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['github.io', 'alice.github.io'] })
     assert.match(r.value.text, /Not offered, too broad: github\.io/)
     const detail = t.services.userQuestions.asked.at(-1).questions[0].detail
-    assert.match(detail, /• alice\.github\.io/)
-    assert.doesNotMatch(detail, /• github\.io/)
+    assert.match(detail, /click and type on alice\.github\.io;/)
+    assert.doesNotMatch(detail, /on github\.io/)
   } finally { t.restore() }
 })
 
@@ -1302,7 +1302,7 @@ test('one-click cards: while acting, the access card is in the panel too, with "
     await settle()
     const panel = t.fake.calls.findLast(c => c.method === 'mini').params
     assert.equal(panel.takeover.title, 'Allow DeepSeek to use Finder (full control)?')
-    assert.match(panel.takeover.text, /• Finder: Full control\.[\s\S]*Sort the downloads in Finder/)
+    assert.match(panel.takeover.text, /• Finder — full control[\s\S]*Sort the downloads in Finder/)
     assert.deepEqual([panel.takeover.done, panel.takeover.middle, panel.takeover.cancel], ['Allow', 'Always allow', 'Deny'])
     t.fake.emit('event', { event: 'mini', action: 'takeover-middle' })
     assert.match((await access).value.text, /Finder: granted, tier "full" \(always\)/)
