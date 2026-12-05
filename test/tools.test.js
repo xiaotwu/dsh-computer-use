@@ -191,6 +191,7 @@ test('one card, one answer: everything requested is allowed together or denied t
     assert.equal(asked.length, 1, 'a single question')
     assert.equal(asked[0].question, 'Allow DeepSeek to use Notes, Terminal?')
     assert.deepEqual(asked[0].options.map(o => o.label), ['Allow for this conversation', 'Always allow', 'Deny'])
+    assert.equal(asked[0].options[2].description, 'Recommended: Notes, Terminal did not come up in your request', 'apps the user never mentioned: deny is recommended')
     assert.match(asked[0].detail, /• Notes: Full control\.\n• Terminal: View, plain left-click[\s\S]*Also:\n• Read the clipboard[\s\S]*Reason: tidy/)
     assert.match(r.value.text, /Notes: the user did not allow it[\s\S]*Terminal: the user did not allow it/)
     assert.match(r.value.text, /Clipboard read: not allowed/)
