@@ -717,6 +717,30 @@ test('browsers: pages are read without control; addresses and tabs need control 
   } finally { t.restore() }
 })
 
+test('browsers: the harness interface on its own loopback port can be neither opened, read nor clicked', async () => {
+  const { createServer } = await import('node:http')
+  const server = createServer((req, res) => res.end('ok'))
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  const own = `http://127.0.0.1:${server.address().port}/`
+  const t = await setup()
+  try {
+    await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['127.0.0.1', 'localhost'], reason: 'test' })
+    await assert.rejects(t.call('browser_navigate', { app: 'Google Chrome', url: own }), /APP_DENIED.*DeepSeek Harness interface/)
+    await assert.rejects(t.call('browser_navigate', { app: 'Google Chrome', url: `localhost:${server.address().port}` }), /APP_DENIED/)
+    assert.equal(t.fake.calls.filter(c => c.method === 'openURL').length, 0, 'nothing was opened')
+    // Another local server the user approved stays usable.
+    await t.call('browser_navigate', { app: 'Google Chrome', url: 'http://127.0.0.1:9/app' })
+    assert.equal(t.fake.calls.filter(c => c.method === 'openURL').length, 1)
+
+    t.fake.page = own
+    await assert.rejects(t.call('browser_read', { app: 'Google Chrome' }), /APP_DENIED/)
+    await t.call('app_screenshot', { app: 'Google Chrome' })
+    t.fake.pointInfo = { found: true, role: 'AXButton', inWebArea: true }
+    await assert.rejects(t.call('app_click', { app: 'Google Chrome', coordinate: [10, 10] }), /APP_DENIED/)
+    assert.equal(t.fake.calls.filter(c => c.method === 'click').length, 0)
+  } finally { t.restore(); server.close() }
+})
+
 test('takeover: the card hands the step to the user, everything pauses, Done continues', async () => {
   const t = await setup()
   try {
