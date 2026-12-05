@@ -1091,3 +1091,23 @@ test('language: the settings page switches it and the choice is kept', async () 
     await assert.rejects(Promise.resolve(t.route('language', { language: 'fr' })).then(r => { if (r.ok === false) throw new Error(r.error) }), /unsupported language/)
   } finally { t.restore() }
 })
+
+test('nothing else acts while a confirmation waits for the user', async () => {
+  const t = await setup()
+  try {
+    await t.call('request_access', { apps: ['Notes'] })
+    await t.call('app_screenshot', { app: 'Notes' })
+    let release
+    t.services.userQuestions.ask = (req) => new Promise(resolve => { release = () => resolve({ answers: [{ id: req.questions[0].id, selected: [req.questions[0].options[0].label] }] }) })
+    t.fake.elementInfo = { role: 'AXButton', title: 'Delete' }
+    const pending = t.call('app_click', { app: 'Notes', element: 'e1' })
+    await settle()
+    const clicks = t.fake.calls.filter(c => c.method === 'click' || c.method === 'axPress').length
+    await assert.rejects(t.call('app_click', { app: 'Notes', coordinate: [10, 10] }), /AWAITING_USER/)
+    await assert.rejects(t.call('app_key', { app: 'Notes', keys: 'return' }), /AWAITING_USER/)
+    assert.equal(t.fake.calls.filter(c => c.method === 'click' || c.method === 'axPress').length, clicks)
+    release()
+    await pending
+    await t.call('app_key', { app: 'Notes', keys: 'escape' })
+  } finally { t.restore() }
+})

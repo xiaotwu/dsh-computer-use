@@ -182,18 +182,39 @@ func doMove(_ p: JSON) throws -> JSON {
     return ["dispatched": true]
 }
 
+/// A full-screen button press that started over the card: the card lets input through until the release.
+var heldThroughPanel = false
+
 func doButton(_ p: JSON, down: Bool) throws -> JSON {
     let point: CGPoint
     if p["x"] != nil { point = try pointFrom(p) } else { point = CGEvent(source: nil)?.location ?? .zero }
     let t = try mouseTypes(str(p["button"]) ?? "left")
     let e = try mouseEvent(down ? t.down : t.up, point, t.button)
-    deliver(e, pid: int(p["pid"]).map { pid_t($0) }, windowId: int(p["windowId"]).map { CGWindowID($0) })
+    let pid = int(p["pid"]).map { pid_t($0) }
+    if pid == nil && down {
+        let hit: Bool = onMain { card.map { $0.panel.isVisible && $0.panel.frame.contains(toAppKit(point)) } ?? false }
+        if hit { heldThroughPanel = true; onMain { card?.panel.ignoresMouseEvents = true; card?.panel.alphaValue = 0.15 } }
+    }
+    deliver(e, pid: pid, windowId: int(p["windowId"]).map { CGWindowID($0) })
+    if pid == nil && !down && heldThroughPanel {
+        heldThroughPanel = false
+        usleep(30_000)
+        onMain { card?.panel.ignoresMouseEvents = false; card?.panel.alphaValue = 1 }
+    }
     return ["dispatched": true]
 }
 
 func doDrag(_ p: JSON) throws -> JSON {
     guard let from = p["from"] as? JSON, let to = p["to"] as? JSON else { throw HelperError("BAD_ARGS", "drag needs from/to") }
     let a = try pointFrom(from), b = try pointFrom(to)
+    if p["pid"] == nil {
+        // Full-screen drags pass through the card at either end, like clicks.
+        return try withPanelPassThrough(a) { try withPanelPassThrough(b) { try doDragInner(p, a, b) } }
+    }
+    return try doDragInner(p, a, b)
+}
+
+func doDragInner(_ p: JSON, _ a: CGPoint, _ b: CGPoint) throws -> JSON {
     let pid = int(p["pid"]).map { pid_t($0) }
     let windowId = int(p["windowId"]).map { CGWindowID($0) }
     let t = try mouseTypes(str(p["button"]) ?? "left")
@@ -1865,17 +1886,26 @@ final class CardController: NSObject {
         fade(panel, to: 0, duration) { self.panel.orderOut(nil); self.placed = false }
     }
 
+    /// The panel answers only the person at the keyboard and mouse. Input the agent posts carries our marker;
+    /// it must never press Allow, Done, Stop or Send here (it could otherwise approve its own actions).
+    func fromAgent() -> Bool {
+        guard let e = NSApp.currentEvent?.cgEvent else { return false }
+        return e.getIntegerValueField(.eventSourceUserData) == syntheticMarker
+    }
+
     @objc func toggleCollapse() {
+        if fromAgent() { return }
         collapsed.toggle()
         currentText.isHidden = !collapsed
         layout(animate: true)
     }
-    @objc func stop() { send(["event": "mini", "action": "stop"]) }
-    @objc func expand() { send(["event": "mini", "action": "expand"]) }
-    @objc func takeoverFinished() { send(["event": "mini", "action": "takeover-done"]) }
-    @objc func takeoverCancelled() { send(["event": "mini", "action": "takeover-cancel"]) }
-    @objc func takeoverMiddlePicked() { send(["event": "mini", "action": "takeover-middle"]) }
+    @objc func stop() { if !fromAgent() { send(["event": "mini", "action": "stop"]) } }
+    @objc func expand() { if !fromAgent() { send(["event": "mini", "action": "expand"]) } }
+    @objc func takeoverFinished() { if !fromAgent() { send(["event": "mini", "action": "takeover-done"]) } }
+    @objc func takeoverCancelled() { if !fromAgent() { send(["event": "mini", "action": "takeover-cancel"]) } }
+    @objc func takeoverMiddlePicked() { if !fromAgent() { send(["event": "mini", "action": "takeover-middle"]) } }
     @objc func sendText() {
+        if fromAgent() { return }
         let t = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         input.stringValue = ""
