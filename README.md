@@ -16,7 +16,7 @@ A DeepSeek Harness plugin that lets the agent see and operate native macOS appli
 | Accessibility | `app_ax_find` finds controls by text or role and returns element ids; `app_click {element}` presses them directly — the most reliable way to click. `app_menu` drives the menu bar. |
 | Text-only models | DeepSeek models without image input still work: screenshots come back as the window's accessibility elements with positions, so the model can click by element or coordinate. Models with image input get real screenshots. |
 | Batching and zoom | `app_batch` / `computer_batch` run a sequence and stop at the first failure. `app_zoom` / `zoom` look closer at a region in higher resolution. Action tools take `screenshot: true` to return a fresh screenshot in the same call. |
-| Browsers | `browser_read` reads the page open in a web browser as text, in the background: address, title, tabs, and the content in reading order with headings, link addresses, tables and form controls (password fields never show a value). With browser control, `browser_navigate` opens an address on an approved site without taking focus from you: the first one in a new tab, later ones in that same tab while it is still the one shown (a tab you moved to is never navigated away). and `browser_tab` switches tabs. With **Settings → Computer Use → Close tabs after a task** turned on, the tabs it opened are closed when the task ends; your own tabs, and any tab it cannot be sure is its own, stay open. |
+| Browsers | `browser_read` reads the page open in a web browser as text, in the background: address, title, tabs, and the content in reading order with headings, link addresses, tables and form controls (password fields never show a value). With browser control, `browser_navigate` opens an address on an approved site without taking focus from you: the first one in a new tab, later ones in that same tab while it is still the one shown (a tab you moved to is never navigated away), and `browser_tab` switches tabs. With **Settings → Computer Use → Close tabs after a task** turned on, the tabs it opened are closed when the task ends; your own tabs, and any tab it cannot be sure is its own, stay open. |
 | Multi-display | `switch_display` picks the display full-screen tools use. |
 
 ## Tools
@@ -32,7 +32,7 @@ The plugin also adds a system-prompt section that teaches the workflow (grant �
 
 ## Settings → Computer Use
 
-A page in DSH's Settings, laid out like DSH's own, in five tabs. **Apps**: the apps you always allow and never allow, with their icons; add from installed apps, remove at any time (running conversations follow at once). **History**: keep a history of actions or not, let DeepSeek learn from it (the first time it works in an app in a conversation it gets a short note of what worked there before and what got blocked), open the history file, clear it. **Safeguards**: every rule with an example, built from the plugin's current configuration and refreshed every few seconds (a safeguard turned off in the configuration shows as Off, with the option that did it), also as a file. **Permissions**: Accessibility and Screen Recording, with Open Settings and Reset (for when one shows as allowed but does not work). **General**: closing tabs after a task. While DeepSeek is using your computer, a bar with **Stop** shows above the tabs.
+A page in DSH's Settings, laid out like DSH's own, in five tabs. **Apps**: the apps you always allow and never allow, with their icons; add from installed apps, remove at any time (running conversations follow at once). **History**: keep a history of actions or not, let DeepSeek learn from it (when it is given an app in a conversation, it also gets a short note of what worked there before — menu commands, keys, addresses with what to fill in marked — and what got blocked), open the history file, clear it. **Safeguards**: every rule with an example, built from the plugin's current configuration and refreshed every few seconds (a safeguard turned off in the configuration shows as Off, with the option that did it), also as a file. **Permissions**: Accessibility and Screen Recording, with Open Settings and Reset (for when one shows as allowed but does not work). **General**: closing tabs after a task. While DeepSeek is using your computer, a bar with **Stop** shows above the tabs.
 
 ## Languages
 
@@ -77,7 +77,7 @@ Set in your profile's `cordis.patch.yml`:
 - id: computer-use
   name: dsh-computer-use
   config:
-    language: en             # en | zh-CN | auto (follow the language the user writes in)
+    language: auto           # auto (default) follows DSH's interface; en | zh-CN pin one where there is no settings page
     imageMode: auto          # auto | always | never (never = accessibility text only)
     tiers:                   # bundle id → read | click | full | deny
       com.apple.Terminal: click
@@ -96,9 +96,11 @@ Set in your profile's `cordis.patch.yml`:
 ## Files
 
 ```
-~/.dsh/computer-use/grants.json    "Always allow" grants (revoke them in Settings → Computer Use)
-~/.dsh/computer-use/audit.jsonl    Action log (rotated at 5 MB)
-~/.dsh/computer-use/settings.json  Preferences set in Settings → Computer Use (language)
+~/.dsh/computer-use/grants.json    Apps you always allow and never allow (Settings → Computer Use → Apps)
+~/.dsh/computer-use/audit.jsonl    Action history, if kept (rotated at 5 MB; Settings → Computer Use → History)
+~/.dsh/computer-use/history.md     Readable copy of the history, written when you open it
+~/.dsh/computer-use/safeguards.md  The safeguards as they stand, written when you open them
+~/.dsh/computer-use/settings.json  Preferences set in Settings → Computer Use
 
 The folder and its files are readable only by you.
 ```

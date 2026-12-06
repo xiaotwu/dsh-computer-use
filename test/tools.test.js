@@ -1355,7 +1355,7 @@ test('browsers: with the setting on, the tabs the agent opened close when the ta
     assert.equal(closes().length, 0, 'off by default')
     assert.equal((await t.route('state')).closeTabs, false)
 
-    assert.equal((await t.route('close-tabs', { enabled: true })).closeTabs, true)
+    assert.equal((await t.route('setting', { name: 'closeTabs', value: true })).closeTabs, true)
     assert.equal((await t.route('state')).closeTabs, true)
     assert.match((await t.call('browser_navigate', { app: 'Google Chrome', url: 'https://example.com/b' })).value.text, /in the same tab/, 'with it off, the next task reused the tab')
     const before = t.fake.tabs.count

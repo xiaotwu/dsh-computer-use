@@ -1650,7 +1650,7 @@ func permissions(_ p: JSON) -> JSON {
 
 /// CU_HELPER_CAPTURABLE=1 lets screenshots include the helper's own windows (for checking the design).
 let helperSharing: NSWindow.SharingType = ProcessInfo.processInfo.environment["CU_HELPER_CAPTURABLE"] == "1" ? .readOnly : .none
-let brand = NSColor(srgbRed: 0.302, green: 0.420, blue: 0.996, alpha: 1)        // DeepSeek blue #4D6BFE
+let brand = NSColor(srgbRed: 0.302, green: 0.420, blue: 0.996, alpha: 1)        // accent blue #4D6BFE
 let brandViolet = NSColor(srgbRed: 0.545, green: 0.420, blue: 1.0, alpha: 1)
 let amber = NSColor(srgbRed: 1.0, green: 0.62, blue: 0.2, alpha: 1)
 let smooth = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)          // fast out, gentle settle
