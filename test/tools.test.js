@@ -47,7 +47,8 @@ class FakeHelper extends EventEmitter {
         : { found: false, tabs: [] }
       case 'browserTab': return { title: 'Inbox', count: 2 }
       case 'openURL': if (params.url) { this.page = params.url; this.tabs = { count: (this.tabs?.count ?? 1) + 1, selected: (this.tabs?.count ?? 1) + 1 } } return { opened: true }
-      case 'tabState': return this.tabs ?? { count: 1, selected: 1 }
+      case 'tabState': { const tabs = this.tabs ?? { count: 1, selected: 1 }; return { ...tabs, titles: Array.from({ length: tabs.count }, (_, i) => `Tab ${i + 1}`) } }
+      case 'closeTab': this.tabs = { count: this.tabs.count - 1, selected: Math.min(this.tabs.selected, this.tabs.count - 1) }; return { closed: true }
       case 'navigateTab': if (this.noAddressField) throw Object.assign(new Error('no address field'), { code: 'NO_ADDRESS_FIELD' })
         this.page = params.url; return { navigated: true, via: 'confirm' }
       case 'elementAt': return this.pointInfo ?? { found: true, role: 'AXButton', inWebArea: Boolean(this.page) }
@@ -1329,5 +1330,35 @@ test('one-click cards: while acting, the access card is in the panel too, with "
     t.fake.emit('event', { event: 'mini', action: 'takeover-middle' })
     assert.match((await access).value.text, /Finder: granted, tier "full" \(always\)/)
     assert.equal(pending.at(-1).signal.aborted, true, 'the card in DSH was withdrawn')
+  } finally { t.restore() }
+})
+
+test('browsers: with the setting on, the tabs the agent opened close when the task ends; the user\'s tabs stay', async () => {
+  const t = await setup()
+  const settle = () => new Promise(r => setTimeout(r, 30))
+  const closes = () => t.fake.calls.filter(c => c.method === 'closeTab')
+  try {
+    await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['example.com'], reason: 'test' })
+    await t.call('browser_navigate', { app: 'Google Chrome', url: 'https://example.com/a' })
+    t.emit('turn/end', {})
+    await settle()
+    assert.equal(closes().length, 0, 'off by default')
+    assert.equal((await t.route('state')).closeTabs, false)
+
+    assert.equal((await t.route('close-tabs', { enabled: true })).closeTabs, true)
+    assert.equal((await t.route('state')).closeTabs, true)
+    assert.match((await t.call('browser_navigate', { app: 'Google Chrome', url: 'https://example.com/b' })).value.text, /in the same tab/, 'with it off, the next task reused the tab')
+    const before = t.fake.tabs.count
+    t.emit('turn/end', {})
+    await settle()
+    assert.deepEqual(closes().map(c => c.params.index), [before], 'the agent\'s tab, the one shown')
+    assert.equal(t.fake.tabs.count, before - 1)
+
+    // The user moved to another tab before the task ended: nothing is closed.
+    await t.call('browser_navigate', { app: 'Google Chrome', url: 'https://example.com/c' })
+    t.fake.tabs = { count: t.fake.tabs.count, selected: 1 }
+    t.emit('turn/end', {})
+    await settle()
+    assert.equal(closes().length, 1)
   } finally { t.restore() }
 })

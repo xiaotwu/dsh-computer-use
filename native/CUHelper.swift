@@ -1339,7 +1339,34 @@ func tabState(_ p: JSON) throws -> JSON {
     let (_, window, _) = try browserWindow(p)
     let tabs = browserTabs(window)
     let selected = tabs.firstIndex(where: tabSelected).map { $0 + 1 } ?? 0
-    return ["count": tabs.count, "selected": selected]
+    return ["count": tabs.count, "selected": selected, "titles": tabs.map(tabTitle)]
+}
+
+/**
+ * Close one tab of a browser window, in the background, through the tab's own close control: an action named
+ * "close tab" on the tab, or a Close button inside it. With `title`, the tab must still have that title, so a
+ * tab that changed since it was looked at is left open.
+ */
+func closeTab(_ p: JSON) throws -> JSON {
+    let (_, window, _) = try browserWindow(p)
+    guard let index = int(p["index"]) else { throw HelperError("BAD_ARGS", "missing index") }
+    let tabs = browserTabs(window)
+    guard index >= 1, index <= tabs.count else { throw HelperError("TAB_NOT_FOUND", "the window has \(tabs.count) tab(s); there is no tab \(index)") }
+    let tab = tabs[index - 1]
+    if let title = str(p["title"]), tabTitle(tab) != title { throw HelperError("TAB_CHANGED", "tab \(index) is no longer the tab that was opened") }
+    var names: CFArray?
+    AXUIElementCopyActionNames(tab, &names)
+    if let action = ((names as? [String]) ?? []).first(where: { $0.lowercased().contains("close tab") || $0.contains("关闭标签") }),
+       AXUIElementPerformAction(tab, action as CFString) == .success {
+        return ["closed": true, "count": tabs.count - 1]
+    }
+    for kid in (axValue(tab, kAXChildrenAttribute) as [AXUIElement]?) ?? [] where (axValue(kid, kAXRoleAttribute) as String?) == "AXButton" {
+        let label = [(axValue(kid, kAXTitleAttribute) as String?), (axValue(kid, kAXDescriptionAttribute) as String?)].compactMap { $0?.lowercased() }.joined(separator: " ")
+        if label.contains("close") || label.contains("关闭"), AXUIElementPerformAction(kid, kAXPressAction as CFString) == .success {
+            return ["closed": true, "count": tabs.count - 1]
+        }
+    }
+    throw HelperError("NO_CLOSE_CONTROL", "the tab has no close control")
 }
 
 /**
@@ -2778,6 +2805,7 @@ func handle(_ method: String, _ p: JSON) throws -> Any {
     case "openURL": return try openURL(p)
     case "tabState": return try tabState(p)
     case "navigateTab": return try navigateTab(p)
+    case "closeTab": return try closeTab(p)
     case "axTextBounds": return try axTextBounds(p)
     case "session": return sessionState()
     case "userIdle": return userIdle()
