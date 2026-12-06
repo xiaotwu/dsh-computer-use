@@ -46,7 +46,10 @@ class FakeHelper extends EventEmitter {
         ? { found: true, url: this.page, title: 'Docs', tabs: [{ title: 'Inbox', selected: false }, { title: '', selected: true }], text: this.pageText ?? `# Docs\nHello [next](${this.page}/next) [password field “Password”]`, truncated: false }
         : { found: false, tabs: [] }
       case 'browserTab': return { title: 'Inbox', count: 2 }
-      case 'openURL': if (params.url) this.page = params.url; return { opened: true }
+      case 'openURL': if (params.url) { this.page = params.url; this.tabs = { count: (this.tabs?.count ?? 1) + 1, selected: (this.tabs?.count ?? 1) + 1 } } return { opened: true }
+      case 'tabState': return this.tabs ?? { count: 1, selected: 1 }
+      case 'navigateTab': if (this.noAddressField) throw Object.assign(new Error('no address field'), { code: 'NO_ADDRESS_FIELD' })
+        this.page = params.url; return { navigated: true, via: 'confirm' }
       case 'elementAt': return this.pointInfo ?? { found: true, role: 'AXButton', inWebArea: Boolean(this.page) }
       case 'session': return { locked: Boolean(this.locked), onConsole: true }
       case 'userIdle': return { seconds: this.idle ?? 1 }
@@ -729,6 +732,21 @@ test('browsers: pages are read without control; addresses and tabs need control 
     const nav = await t.call('browser_navigate', { app: 'Google Chrome', url: 'example.com/docs' })
     assert.match(nav.value.text, /Opened https:\/\/example\.com\/docs in a new tab of Google Chrome\. The front tab now shows/)
     assert.deepEqual(t.fake.calls.filter(c => c.method === 'openURL').map(c => c.params.url), ['https://example.com/docs'])
+
+    // Later addresses reuse the tab opened before while it is still the one shown; tabs do not pile up.
+    const again = await t.call('browser_navigate', { app: 'Google Chrome', url: 'https://example.com/more' })
+    assert.match(again.value.text, /in the same tab of Google Chrome/)
+    assert.deepEqual(t.fake.calls.filter(c => c.method === 'navigateTab').map(c => c.params.url), ['https://example.com/more'])
+    assert.equal(t.fake.calls.filter(c => c.method === 'openURL').length, 1)
+    // The user moved to another tab: that tab is theirs, so a new tab opens.
+    t.fake.tabs = { count: t.fake.tabs.count, selected: 1 }
+    assert.match((await t.call('browser_navigate', { app: 'Google Chrome', url: 'https://example.com/third' })).value.text, /in a new tab/)
+    assert.equal(t.fake.calls.filter(c => c.method === 'navigateTab').length, 1, 'the user\'s tab was not navigated')
+    // Asked for, or when the address field cannot be used: a new tab.
+    assert.match((await t.call('browser_navigate', { app: 'Google Chrome', url: 'https://example.com/4', new_tab: true })).value.text, /in a new tab/)
+    t.fake.noAddressField = true
+    assert.match((await t.call('browser_navigate', { app: 'Google Chrome', url: 'https://example.com/5' })).value.text, /in a new tab/)
+    t.fake.noAddressField = false
     assert.match((await t.call('browser_tab', { app: 'Google Chrome', tab: 1 })).value.text, /Switched to tab 1 of 2 \("Inbox"\)/)
 
     // Under control, input into a page whose address cannot be read is refused.

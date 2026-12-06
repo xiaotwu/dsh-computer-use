@@ -1315,6 +1315,67 @@ func browserTab(_ p: JSON) throws -> JSON {
     return ["title": tabTitle(tabs[index - 1]), "count": tabs.count]
 }
 
+/** The browser's own address field (in its toolbar, never inside the page). */
+func addressField(_ window: AXUIElement) -> AXUIElement? {
+    var queue: [(AXUIElement, Int)] = [(window, 0)]
+    var visited = 0
+    while !queue.isEmpty, visited < 2000 {
+        let (el, depth) = queue.removeFirst()
+        visited += 1
+        let role: String = axValue(el, kAXRoleAttribute) ?? ""
+        if role == "AXWebArea" { continue }
+        if role == "AXTextField" || role == "AXComboBox" {
+            let label = [(axValue(el, kAXDescriptionAttribute) as String?), (axValue(el, kAXTitleAttribute) as String?), (axValue(el, kAXIdentifierAttribute) as String?)]
+                .compactMap { $0?.lowercased() }.joined(separator: " ")
+            if label.contains("address") || label.contains("smart search") || label.contains("url") || label.contains("地址") || label.contains("location") { return el }
+        }
+        if depth < 14 { queue.append(contentsOf: ((axValue(el, kAXChildrenAttribute) as [AXUIElement]?) ?? []).map { ($0, depth + 1) }) }
+    }
+    return nil
+}
+
+/** The tabs of a browser window: how many, and which one is shown (from 1; 0 when no tab says so). */
+func tabState(_ p: JSON) throws -> JSON {
+    let (_, window, _) = try browserWindow(p)
+    let tabs = browserTabs(window)
+    let selected = tabs.firstIndex(where: tabSelected).map { $0 + 1 } ?? 0
+    return ["count": tabs.count, "selected": selected]
+}
+
+/**
+ * Open a web address in the tab a browser window shows, through the window's address field, in the background:
+ * the field takes the address and confirms it (AXConfirm), or else gets Return. Return is sent only when the
+ * address field holds the app's keyboard focus, so it can never reach a form in the page; otherwise the field
+ * gets its old text back and the call fails, and the caller opens a new tab instead.
+ */
+func navigateTab(_ p: JSON) throws -> JSON {
+    let (app, window, pid) = try browserWindow(p)
+    guard let raw = str(p["url"]), let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+        throw HelperError("BAD_ARGS", "only http and https addresses can be opened")
+    }
+    guard let field = addressField(window) else { throw HelperError("NO_ADDRESS_FIELD", "the window has no address field") }
+    let before: String = axValue(field, kAXValueAttribute) ?? ""
+    AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, url.absoluteString as CFString) == .success else {
+        throw HelperError("AX_ACTION_FAILED", "the address field did not take the address")
+    }
+    usleep(60_000)
+    var names: CFArray?
+    AXUIElementCopyActionNames(field, &names)
+    if ((names as? [String]) ?? []).contains("AXConfirm"), AXUIElementPerformAction(field, "AXConfirm" as CFString) == .success {
+        return ["navigated": true, "via": "confirm"]
+    }
+    let focused: AXUIElement? = axValue(app, kAXFocusedUIElementAttribute)
+    guard let focused, CFEqual(focused, field) else {
+        AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, before as CFString)
+        throw HelperError("NOT_FOCUSED", "the address field did not take keyboard focus")
+    }
+    try postKey(36, [], down: true, pid: pid)
+    usleep(20_000)
+    try postKey(36, [], down: false, pid: pid)
+    return ["navigated": true, "via": "return"]
+}
+
 /** Open a web address in a browser, without bringing it forward. Browsers open it in a new tab. */
 func openURL(_ p: JSON) throws -> JSON {
     guard let raw = str(p["url"]), let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
@@ -2715,6 +2776,8 @@ func handle(_ method: String, _ p: JSON) throws -> Any {
     case "browserPage": return try browserPage(p)
     case "browserTab": return try browserTab(p)
     case "openURL": return try openURL(p)
+    case "tabState": return try tabState(p)
+    case "navigateTab": return try navigateTab(p)
     case "axTextBounds": return try axTextBounds(p)
     case "session": return sessionState()
     case "userIdle": return userIdle()
