@@ -1624,11 +1624,14 @@ func clipboardWrite(_ p: JSON) throws -> JSON {
 // MARK: - Permissions
 
 func permissions(_ p: JSON) -> JSON {
-    if bool(p["prompt"]) {
+    // prompt: true asks for both; "accessibility" or "screen" asks for one. Asking puts the app back in the
+    // list in System Settings (after a reset it is gone from it), so the user only has to switch it on.
+    let prompt = str(p["prompt"]) ?? (bool(p["prompt"]) ? "all" : "")
+    if prompt == "all" || prompt == "accessibility" {
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
-        _ = CGRequestScreenCaptureAccess()
     }
+    if prompt == "all" || prompt == "screen" { _ = CGRequestScreenCaptureAccess() }
     if let open = str(p["open"]) {
         let anchor = open == "screen" ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {

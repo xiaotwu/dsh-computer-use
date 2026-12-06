@@ -1396,9 +1396,8 @@ test('settings: history can be turned off and cleared; with it on, earlier work 
     assert.equal((await t.call('app_screenshot', { app: 'Notes' })).value.text.includes('From earlier work'), false, 'learning off')
     await t.route('setting', { name: 'learn', value: true })
     t.emit('turn/end', {})
-    await t.callAs('s2', 'request_access', { apps: ['Notes'] })
-    const first = await t.callAs('s2', 'app_screenshot', { app: 'Notes' })
-    assert.match(first.value.text, /From earlier work in Notes[\s\S]*Menu commands that worked: Format → Font → Bold/)
+    const first = await t.callAs('s2', 'request_access', { apps: ['Notes'] })
+    assert.match(first.value.text, /Notes: granted[^\n]*\n\nFrom earlier work in Notes[\s\S]*Menu commands that worked: Format → Font → Bold/, 'given with the access, the first step of a task')
     assert.equal((await t.callAs('s2', 'app_screenshot', { app: 'Notes' })).value.text.includes('From earlier work'), false, 'once per conversation')
 
     await t.route('clear-history')

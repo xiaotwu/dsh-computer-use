@@ -368,3 +368,14 @@ test('experience: earlier work in an app becomes a short note; too little histor
   assert.match(note, /Stopped 2 times by AX_ACTION_FAILED: click by coordinate/)
   assert.equal(note.includes('File → New'), false, 'other apps are not mixed in')
 })
+
+test('experience: addresses become reusable patterns, with what to fill in marked', async () => {
+  const { addressPattern, experienceFor } = await import('../lib/experience.js')
+  assert.equal(addressPattern('https://zh.wikipedia.org/w/index.php?search=%E4%B8%8A%E6%B5%B7'), 'zh.wikipedia.org/w/index.php?search=…')
+  assert.equal(addressPattern('https://www.example.com/'), 'example.com')
+  assert.equal(addressPattern('example.com/docs/a#section'), 'example.com/docs/a#…')
+  assert.equal(addressPattern('javascript:alert(1)'), undefined)
+  const nav = (url) => ({ session: 's', tool: 'browser_navigate', app: 'Safari', args: { url }, ok: true })
+  const note = experienceFor([nav('https://example.com/search?q=a'), nav('https://example.com/search?q=b'), nav('https://example.com/search?q=c'), nav('https://example.com/'), nav('https://example.com/')], { name: 'Safari' })
+  assert.match(note, /Addresses that worked .*example\.com\/search\?q=… ; example\.com\./)
+})
