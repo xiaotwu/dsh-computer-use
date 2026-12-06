@@ -130,8 +130,10 @@ async function setup({ vision = true, answer, approve, config = {} } = {}) {
   }
   const call = (name, args) => callAs('s1', name, args)
   const route = async (path, payload) => {
-    const r = routes.get(`/api/computer-use/${path}`)
-    const res = await r.fetch(payload === undefined ? new Request('http://x/') : new Request('http://x/', { method: 'POST', body: JSON.stringify(payload) }))
+    const [name] = path.split('?')
+    const r = routes.get(`/api/computer-use/${name}`)
+    const url = `http://x/api/computer-use/${path}`
+    const res = await r.fetch(payload === undefined ? new Request(url) : new Request(url, { method: 'POST', body: JSON.stringify(payload) }))
     return res.json()
   }
   return { tools, sections, fake, services, call, callAs, route, restore, emit, dataDir, guards }
@@ -509,7 +511,8 @@ test('every action is audited without its typed text, and settings can revoke gr
     const history = readFileSync(writeHistory(t.dataDir, 'en', [...lines].reverse()), 'utf8')
     assert.match(history, /app_key · Notes {2}blocked: system shortcuts need permission/)
     assert.equal(history.includes('secret diary'), false)
-    assert.match(readFileSync(writeSafeguards(t.dataDir, 'zh-CN', { idleMinutes: 3 }), 'utf8'), /# 电脑操作安全规则[\s\S]*3 分钟/)
+    const { currentSafeguards } = await import('../lib/safeguards.js')
+    assert.match(readFileSync(writeSafeguards(t.dataDir, 'zh-CN', currentSafeguards('zh-CN', { supervisionMs: 300_000, actionBudget: 150, loopRepeats: 5 }, { never: {} }), { idleMinutes: 3 }), 'utf8'), /# 电脑操作安全规则[\s\S]*例如[\s\S]*3 分钟/)
     await t.route('revoke', { key: state.always[0].key })
     assert.equal((await t.route('state')).always.length, 0)
     await assert.rejects(t.call('app_screenshot', { app: 'Notes' }), /APP_NOT_GRANTED/, 'revoking takes effect in running conversations')
@@ -1217,18 +1220,6 @@ test('language: English or Simplified Chinese when chosen; "auto" follows the ap
   assert.equal(auto.panel.labels.stop, 'Stop', 'auto follows the user: English here')
 })
 
-test('language: the settings page switches it and the choice is kept', async () => {
-  const t = await setup({ config: { language: 'en' } })
-  try {
-    assert.equal((await t.route('state')).language, 'en')
-    assert.deepEqual(await t.route('language', { language: 'zh' }), { ok: true, language: 'zh-CN' })
-    assert.equal((await t.route('state')).language, 'zh-CN')
-    const { readFileSync } = await import('node:fs')
-    assert.equal(JSON.parse(readFileSync(join(t.dataDir, 'settings.json'), 'utf8')).language, 'zh-CN')
-    await assert.rejects(Promise.resolve(t.route('language', { language: 'fr' })).then(r => { if (r.ok === false) throw new Error(r.error) }), /unsupported language/)
-  } finally { t.restore() }
-})
-
 test('nothing else acts while a confirmation waits for the user', async () => {
   const t = await setup()
   try {
@@ -1382,15 +1373,15 @@ test('browsers: with the setting on, the tabs the agent opened close when the ta
   } finally { t.restore() }
 })
 
-test('language: by default the cards follow the language of DSH\'s own interface, once the page reports it', async () => {
+test('language: the cards follow the language of DSH\'s own interface once the page reports it; there is no switch', async () => {
   const t = await setup({ config: { language: undefined } })
   try {
-    assert.equal((await t.route('state')).language, 'auto')
     assert.equal((await t.route('app-locale', { locale: 'zh-Hans' })).appLocale, 'zh-CN')
     t.emit('user/message', { content: [{ type: 'text', text: 'tidy my notes' }], source: { kind: 'user' } })
     await t.call('request_access', { apps: ['Notes'] })
     const access = t.services.userQuestions.asked.find(a => a.questions[0].id.startsWith('cu-access')).questions[0]
     assert.equal(access.question, '允许 DeepSeek 使用 Notes 吗？', 'Chinese interface, English message: Chinese card')
+    await assert.rejects(t.route('language', { language: 'en' }), 'there is no language switch')
   } finally { t.restore() }
 })
 
@@ -1418,5 +1409,30 @@ test('settings: history can be turned off and cleared; with it on, earlier work 
     const state = await t.route('state')
     assert.deepEqual([state.history, state.learn], [false, false], 'no learning without history')
     assert.equal((await t.route('setting', { name: 'bogus', value: true })).ok, false)
+  } finally { t.restore() }
+})
+
+test('safeguards: built from the current configuration, with turned-off ones marked and their option named', async () => {
+  const { currentSafeguards } = await import('../lib/safeguards.js')
+  const base = { supervisionMs: 300_000, actionBudget: 150, loopRepeats: 5 }
+  const on = currentSafeguards('en', base, { never: {} })
+  assert.equal(on.every(r => r.on), true)
+  assert.match(on.find(r => r.id === 'pace').text, /after 150 actions in a turn, or 5 repeats/)
+  assert.match(on.find(r => r.id === 'watching').text, /lasts 5 min/)
+  assert.match(on.find(r => r.id === 'never').text, /None yet/)
+  const changed = currentSafeguards('zh-CN', { ...base, flowCheck: false, allowLinkClicks: true, tiers: { 'com.example.app': 'read' } }, { never: { x: { name: 'Example' } } })
+  const by = (id) => changed.find(r => r.id === id)
+  assert.deepEqual([by('flow').on, by('links').on], [false, false])
+  assert.match(by('flow').text, /已关闭.*flowCheck/)
+  assert.match(by('terminals').text, /com\.example\.app → read/)
+  assert.match(by('never').text, /Example/)
+
+  // The route follows the configuration the plugin runs with.
+  const t = await setup({ config: { flowCheck: false } })
+  try {
+    const r = await t.route('safeguards?locale=en')
+    assert.equal(r.rules.find(x => x.id === 'flow').on, false)
+    await t.route('block', { app: 'Notes' })
+    assert.match((await t.route('safeguards?locale=en')).rules.find(x => x.id === 'never').text, /Notes/, 'a change shows on the next request')
   } finally { t.restore() }
 })
