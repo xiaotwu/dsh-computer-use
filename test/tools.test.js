@@ -1183,7 +1183,7 @@ test('live view: simple confirmations can be answered in the panel; DSH\'s card 
   } finally { t.restore() }
 })
 
-test('language: English by default, Simplified Chinese when chosen, or following the user with "auto"', async () => {
+test('language: English or Simplified Chinese when chosen; "auto" follows the app, else the user\'s writing', async () => {
   const run = async (config, message) => {
     const t = await setup({ config, answer: q => q.id.startsWith('cu-impact') ? [q.options.at(-1).label] : q.multiSelect ? q.options.map(o => o.label) : [q.options[0].label] })
     try {
@@ -1201,8 +1201,8 @@ test('language: English by default, Simplified Chinese when chosen, or following
       return { card, access, panel, t }
     } finally { t.restore() }
   }
-  const en = await run({ language: undefined }, '帮我整理备忘录')
-  assert.equal(en.card.question, 'Allow DeepSeek to delete in Notes: “Delete”?', 'English by default, even when the user writes Chinese')
+  const en = await run({ language: 'en' }, '帮我整理备忘录')
+  assert.equal(en.card.question, 'Allow DeepSeek to delete in Notes: “Delete”?', 'English when chosen, even when the user writes Chinese')
   assert.equal(en.access.question, 'Allow DeepSeek to use Notes?')
   assert.equal(en.panel.labels.stop, 'Stop')
 
@@ -1379,5 +1379,44 @@ test('browsers: with the setting on, the tabs the agent opened close when the ta
     t.emit('turn/end', {})
     await settle()
     assert.equal(closes().length, 1)
+  } finally { t.restore() }
+})
+
+test('language: by default the cards follow the language of DSH\'s own interface, once the page reports it', async () => {
+  const t = await setup({ config: { language: undefined } })
+  try {
+    assert.equal((await t.route('state')).language, 'auto')
+    assert.equal((await t.route('app-locale', { locale: 'zh-Hans' })).appLocale, 'zh-CN')
+    t.emit('user/message', { content: [{ type: 'text', text: 'tidy my notes' }], source: { kind: 'user' } })
+    await t.call('request_access', { apps: ['Notes'] })
+    const access = t.services.userQuestions.asked.find(a => a.questions[0].id.startsWith('cu-access')).questions[0]
+    assert.equal(access.question, '允许 DeepSeek 使用 Notes 吗？', 'Chinese interface, English message: Chinese card')
+  } finally { t.restore() }
+})
+
+test('settings: history can be turned off and cleared; with it on, earlier work in an app is passed on once', async () => {
+  const { existsSync } = await import('node:fs')
+  const t = await setup()
+  try {
+    await t.call('request_access', { apps: ['Notes'] })
+    for (let i = 0; i < 3; i++) await t.call('app_menu', { app: 'Notes', path: ['Format', 'Font', 'Bold'] })
+    for (let i = 0; i < 3; i++) await t.call('app_key', { app: 'Notes', keys: 'cmd+b' }).catch(() => {})
+    assert.equal((await t.route('setting', { name: 'learn', value: false })).learn, false)
+    assert.equal((await t.call('app_screenshot', { app: 'Notes' })).value.text.includes('From earlier work'), false, 'learning off')
+    await t.route('setting', { name: 'learn', value: true })
+    t.emit('turn/end', {})
+    await t.callAs('s2', 'request_access', { apps: ['Notes'] })
+    const first = await t.callAs('s2', 'app_screenshot', { app: 'Notes' })
+    assert.match(first.value.text, /From earlier work in Notes[\s\S]*Menu commands that worked: Format → Font → Bold/)
+    assert.equal((await t.callAs('s2', 'app_screenshot', { app: 'Notes' })).value.text.includes('From earlier work'), false, 'once per conversation')
+
+    await t.route('clear-history')
+    assert.equal(existsSync(join(t.dataDir, 'audit.jsonl')), false)
+    assert.equal((await t.route('setting', { name: 'history', value: false })).history, false)
+    await t.callAs('s2', 'app_screenshot', { app: 'Notes' })
+    assert.equal(existsSync(join(t.dataDir, 'audit.jsonl')), false, 'nothing is recorded with history off')
+    const state = await t.route('state')
+    assert.deepEqual([state.history, state.learn], [false, false], 'no learning without history')
+    assert.equal((await t.route('setting', { name: 'bogus', value: true })).ok, false)
   } finally { t.restore() }
 })

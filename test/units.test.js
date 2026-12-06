@@ -349,3 +349,22 @@ test('sites: shared hosting and country second-level domains are too broad to ap
   for (const s of ['github.io', '*.vercel.app', 'herokuapp.com', 'co.uk', 'com.cn', 'https://pages.dev/']) assert.equal(siteTooBroad(s), true, s)
   for (const s of ['example.com', 'the-internet.herokuapp.com', 'alice.github.io', 'bbc.co.uk', 'localhost']) assert.equal(siteTooBroad(s), false, s)
 })
+
+test('experience: earlier work in an app becomes a short note; too little history gives none', async () => {
+  const { experienceFor } = await import('../lib/experience.js')
+  const app = { name: 'TextEdit', bundleId: 'com.apple.TextEdit' }
+  const e = (tool, args, ok = true, code) => ({ session: 's', tool, app: 'TextEdit', args, ok, ...(code ? { code } : {}) })
+  assert.equal(experienceFor([e('app_screenshot', {})], app), undefined)
+  const entries = [
+    e('app_menu', { path: ['Format', 'Font', 'Bold'] }), e('app_menu', { path: ['Format', 'Font', 'Bold'] }),
+    e('app_key', { keys: 'cmd+s' }), e('app_type', { text: '<12 chars>' }),
+    e('app_click', {}, false, 'AX_ACTION_FAILED'), e('app_click', {}, false, 'AX_ACTION_FAILED'),
+    { session: 's', tool: 'app_menu', app: 'Notes', args: { path: ['File', 'New'] }, ok: true },
+  ]
+  const note = experienceFor(entries, app)
+  assert.match(note, /From earlier work in TextEdit \(6 actions, 67% succeeded\)/)
+  assert.match(note, /Menu commands that worked: Format → Font → Bold/)
+  assert.match(note, /Keys that worked: cmd\+s/)
+  assert.match(note, /Stopped 2 times by AX_ACTION_FAILED: click by coordinate/)
+  assert.equal(note.includes('File → New'), false, 'other apps are not mixed in')
+})

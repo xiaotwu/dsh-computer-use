@@ -32,11 +32,11 @@ The plugin also adds a system-prompt section that teaches the workflow (grant �
 
 ## Settings → Computer Use
 
-A page in DSH's Settings, laid out like DSH's own: whether DeepSeek is using your computer (with **Stop**), the macOS permissions, the apps you **always allow** and **never allow** (add from installed apps, remove at any time; changes reach running conversations at once), closing tabs after a task, and the language. The safeguards and the action history are files in the data folder (`safeguards.md`, `history.md`), opened from the page.
+A page in DSH's Settings, laid out like DSH's own, in five tabs. **Apps**: the apps you always allow and never allow, with their icons; add from installed apps, remove at any time (running conversations follow at once). **History**: keep a history of actions or not, let DeepSeek learn from it (the first time it works in an app in a conversation it gets a short note of what worked there before and what got blocked), open the history file, clear it. **Safeguards**: every rule with an example, also as a file. **Permissions**: Accessibility and Screen Recording, with Open Settings and Reset (for when one shows as allowed but does not work). **General**: language (default: the same as DSH's interface) and closing tabs after a task. While DeepSeek is using your computer, a bar with **Stop** shows above the tabs.
 
 ## Languages
 
-Everything the user sees — the live-view panel, on-screen notices, confirmation cards and the settings page — is localized. **English is the default**; Simplified Chinese is supported, and "Follow the language I write in" picks per conversation. Change it in Settings → Computer Use → Language (kept in `settings.json`) or with the `language` option. Strings live in `lib/locales/en.js` and `lib/locales/zh-CN.js`; a missing key falls back to English. Text for the model (tool results, errors, the system prompt) is always English.
+Everything the user sees — the live-view panel, on-screen notices, confirmation cards and the settings page — is localized. English and Simplified Chinese are supported. **By default it follows the language of DSH's own interface** ("Same as DeepSeek Harness"); until the settings page has reported that language, the language you write in is used. English or Chinese can also be fixed. Change it in Settings → Computer Use → General → Language (kept in `settings.json`) or with the `language` option. Strings live in `lib/locales/en.js` and `lib/locales/zh-CN.js`; a missing key falls back to English. Text for the model (tool results, errors, the system prompt) is always English.
 
 ## Safeguards
 

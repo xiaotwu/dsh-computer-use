@@ -1315,6 +1315,25 @@ func browserTab(_ p: JSON) throws -> JSON {
     return ["title": tabTitle(tabs[index - 1]), "count": tabs.count]
 }
 
+/** An app's icon as a small PNG (base64), for the settings page's lists. */
+func appIcon(_ p: JSON) throws -> JSON {
+    guard let path = str(p["path"]), path.hasSuffix(".app") || path.hasSuffix(".app/"), FileManager.default.fileExists(atPath: path) else {
+        throw HelperError("BAD_ARGS", "not an app bundle")
+    }
+    let side = CGFloat(max(16, min(256, int(p["size"]) ?? 64)))
+    let icon = NSWorkspace.shared.icon(forFile: path)
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(side), pixelsHigh: Int(side), bitsPerSample: 8,
+                                     samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
+        throw HelperError("EVENT_FAILED", "could not draw the icon")
+    }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
+    NSGraphicsContext.restoreGraphicsState()
+    guard let png = rep.representation(using: .png, properties: [:]) else { throw HelperError("EVENT_FAILED", "could not encode the icon") }
+    return ["data": png.base64EncodedString(), "mimeType": "image/png"]
+}
+
 /** The browser's own address field (in its toolbar, never inside the page). */
 func addressField(_ window: AXUIElement) -> AXUIElement? {
     var queue: [(AXUIElement, Int)] = [(window, 0)]
@@ -2806,6 +2825,7 @@ func handle(_ method: String, _ p: JSON) throws -> Any {
     case "tabState": return try tabState(p)
     case "navigateTab": return try navigateTab(p)
     case "closeTab": return try closeTab(p)
+    case "appIcon": return try appIcon(p)
     case "axTextBounds": return try axTextBounds(p)
     case "session": return sessionState()
     case "userIdle": return userIdle()
