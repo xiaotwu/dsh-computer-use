@@ -16,7 +16,7 @@ A DeepSeek Harness plugin that lets the agent see and operate native macOS appli
 | Accessibility | `app_ax_find` finds controls by text or role and returns element ids; `app_click {element}` presses them directly — the most reliable way to click. `app_menu` drives the menu bar. |
 | Text-only models | DeepSeek models without image input still work: screenshots come back as the window's accessibility elements with positions, so the model can click by element or coordinate. Models with image input get real screenshots. |
 | Batching and zoom | `app_batch` / `computer_batch` run a sequence and stop at the first failure. `app_zoom` / `zoom` look closer at a region in higher resolution. Action tools take `screenshot: true` to return a fresh screenshot in the same call. |
-| Browsers | `browser_read` reads the page open in a web browser as text, in the background: address, title, tabs, and the content in reading order with headings, link addresses, tables and form controls (password fields never show a value). With browser control, `browser_navigate` opens an address on an approved site without taking focus from you: the first one in a new tab, later ones in that same tab while it is still the one shown (a tab you moved to is never navigated away). With **Settings → Computer Use → Close tabs when a task ends** turned on, the tabs it opened are closed when the task ends; your own tabs, and any tab it cannot be sure is its own, stay open and `browser_tab` switches tabs. |
+| Browsers | `browser_read` reads the page open in a web browser as text, in the background: address, title, tabs, and the content in reading order with headings, link addresses, tables and form controls (password fields never show a value). With browser control, `browser_navigate` opens an address on an approved site without taking focus from you: the first one in a new tab, later ones in that same tab while it is still the one shown (a tab you moved to is never navigated away). and `browser_tab` switches tabs. With **Settings → Computer Use → Close tabs after a task** turned on, the tabs it opened are closed when the task ends; your own tabs, and any tab it cannot be sure is its own, stay open. |
 | Multi-display | `switch_display` picks the display full-screen tools use. |
 
 ## Tools
@@ -32,7 +32,7 @@ The plugin also adds a system-prompt section that teaches the workflow (grant �
 
 ## Settings → Computer Use
 
-A page in DSH's Settings shows the macOS permissions (with buttons to open System Settings), the apps you always allow (revoke one or all; running conversations lose them at once), whether DeepSeek is using your computer right now with a **Stop everything** button, the language, the safeguards, and the recent action log.
+A page in DSH's Settings, laid out like DSH's own: whether DeepSeek is using your computer (with **Stop**), the macOS permissions, the apps you **always allow** and **never allow** (add from installed apps, remove at any time; changes reach running conversations at once), closing tabs after a task, and the language. The safeguards and the action history are files in the data folder (`safeguards.md`, `history.md`), opened from the page.
 
 ## Languages
 

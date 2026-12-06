@@ -504,10 +504,29 @@ test('every action is audited without its typed text, and settings can revoke gr
     const state = await t.route('state')
     assert.equal(state.ok, true)
     assert.deepEqual(state.always.map(a => [a.name, a.tier]), [['Notes', 'full']])
-    assert.equal(state.audit[0].tool, 'app_key', 'newest first')
+    // History and safeguards are files, not shown on the page; the history keeps no typed text either.
+    const { writeHistory, writeSafeguards } = await import('../lib/records.js')
+    const history = readFileSync(writeHistory(t.dataDir, 'en', [...lines].reverse()), 'utf8')
+    assert.match(history, /app_key · Notes {2}blocked: system shortcuts need permission/)
+    assert.equal(history.includes('secret diary'), false)
+    assert.match(readFileSync(writeSafeguards(t.dataDir, 'zh-CN', { idleMinutes: 3 }), 'utf8'), /# 电脑操作安全规则[\s\S]*3 分钟/)
     await t.route('revoke', { key: state.always[0].key })
     assert.equal((await t.route('state')).always.length, 0)
     await assert.rejects(t.call('app_screenshot', { app: 'Notes' }), /APP_NOT_GRANTED/, 'revoking takes effect in running conversations')
+
+    // Never allow: refused in every conversation until taken off the list; always allow from settings.
+    await t.route('block', { app: 'Notes' })
+    const blocked = await t.route('state')
+    assert.deepEqual(blocked.never.map(a => a.name), ['Notes'])
+    assert.match((await t.call('request_access', { apps: ['Notes'] })).value.text, /Notes: cannot be granted \(you never allow it/)
+    assert.equal((await t.route('allow', { app: 'Notes' })).ok, true, 'choosing always allow takes it off the never list')
+    assert.deepEqual((await t.route('state')).never, [])
+    assert.deepEqual((await t.route('state')).always.map(a => a.name), ['Notes'])
+    await t.route('block', { app: 'Notes' })
+    assert.deepEqual((await t.route('state')).always, [], 'never allowing ends an always grant')
+    await t.route('unblock', { key: blocked.never[0].key })
+    assert.deepEqual((await t.route('state')).never, [])
+    assert.equal((await t.route('allow', { app: 'DeepSeek Harness' })).ok, false, 'the harness itself can never be allowed')
   } finally { t.restore() }
 })
 
