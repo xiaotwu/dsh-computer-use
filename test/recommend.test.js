@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { asksFor, mentionsApp, mentionsSite, recommendAccess, recommendImpact } from '../lib/recommend.js'
+import { asksFor, hasTerm, mentionsApp, mentionsSite, recommendAccess, recommendImpact, siteName } from '../lib/recommend.js'
 
 const chrome = { name: 'Google Chrome', bundleId: 'com.google.Chrome' }
 const notes = { name: 'Notes', bundleId: 'com.apple.Notes' }
@@ -29,6 +29,26 @@ test('recommend: high-impact actions are recommended once when asked for or plan
   assert.deepEqual(recommendImpact({ userText: 'tidy up', kind: 'delete', inPlan: true }), { pick: 'once', why: 'plan' })
   assert.deepEqual(recommendImpact({ userText: 'tidy up', kind: 'send' }), { pick: 'deny', why: 'notAsked' })
   assert.equal(recommendImpact({ userText: 'send it', kind: 'send', tainted: true }).pick, 'deny')
-  assert.equal(recommendImpact({ userText: 'log in to my bank', kind: 'sensitive', label: 'bank.example' }).pick, 'deny')
+  assert.equal(recommendImpact({ userText: 'log in to my bank', kind: 'sensitive', label: 'examplebank.com' }).pick, 'deny')
   assert.equal(recommendImpact({ userText: 'copy the totals into Mail', kind: 'flow:Numbers' }).pick, 'once')
+})
+
+test('recommend: English words match whole words only, next to Chinese too', () => {
+  assert.equal(hasTerm('use chrome', 'chrome'), true)
+  assert.equal(hasTerm('用chrome打开', 'chrome'), true, 'Chinese around a Latin word is a boundary')
+  assert.equal(hasTerm('clean up the desk', 'clean up'), true)
+  assert.equal(asksFor('remove the old files', 'flow'), false, '"move" is not in "remove"')
+  assert.equal(asksFor('open my notebook', 'submit'), false, '"book" is not in "notebook"')
+  assert.equal(asksFor('summarize my email', 'send'), false, 'reading mail is not asking to send')
+  assert.equal(asksFor('open the settings', 'account'), false)
+  assert.equal(asksFor('check the weather', 'submit'), false)
+  assert.equal(asksFor('book a table for two', 'submit'), true)
+  assert.equal(asksFor('reply to Ana', 'send'), true)
+})
+
+test('recommend: a site is named by its own label, not a subdomain or a generic second level', () => {
+  assert.equal(siteName('accounts.example.com'), 'example')
+  assert.equal(siteName('shop.example.co.uk'), 'example')
+  assert.equal(mentionsSite('open my accounts page', 'accounts.example.com'), false)
+  assert.equal(mentionsSite('sign in to example', 'accounts.example.com'), true)
 })

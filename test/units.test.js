@@ -73,6 +73,11 @@ test('grants: session grants, always grants persist, full control aborts', () =>
   assert.equal(new Grants({ file }).find('s9', 'Finder').name, 'Finder', 'always grants survive a restart')
   assert.throws(() => grants.grant('s1', { name: 'DSH', bundleId: 'com.deepseek.dsh' }, 'session'), { code: 'APP_DENIED' })
 
+  grants.revoke('*', finder)
+  assert.equal(grants.find('s1', 'Finder'), undefined, 'revoking from settings reaches the conversation that chose "always"')
+  assert.equal(grants.find('s1', 'Notes').scope, 'session', 'grants for one conversation stay')
+  assert.equal(new Grants({ file }).find('s9', 'Finder'), undefined)
+
   const entry = grants.takeFull('s1')
   assert.equal(grants.hasFull('s1'), true)
   assert.deepEqual(grants.releaseAllFull('esc'), ['s1'])
@@ -141,8 +146,8 @@ test('high-impact actions are recognised, near-misses are not', async () => {
   for (const [l, k] of [['Send', 'send'], ['Send Message', 'send'], ['发送', 'send'], ['Delete', 'delete'], ['Delete 3 Items', 'delete'],
     ['Move to Trash', 'delete'], ['移到废纸篓', 'delete'], ['Empty Trash…', 'delete'], ['Buy Now', 'pay'], ['立即购买', 'pay'], ['Place Order', 'pay'],
     ['提交订单', 'submit'], ['Submit', 'submit'], ['Post', 'publish'], ['发布', 'publish'], ['Change Password', 'account'], ['退出登录', 'account'],
-    ['Install', 'install'], ['同意', 'install']]) assert.equal(kinds(l), k, l)
-  for (const l of ['Sender', 'Sending options', 'Deleted Items', 'Posture', 'Buyer guide', 'Cancel', 'OK', 'New Note', '取消', 'Payment history list item that is very long and descriptive text here ok']) {
+    ['Install', 'install'], ['同意', 'install'], ['删除', 'delete'], ['Remove', 'delete']]) assert.equal(kinds(l), k, l)
+  for (const l of ['Sender', 'Sending options', 'Deleted Items', 'Posture', 'Buyer guide', 'Cancel', 'OK', 'New Note', '取消', '删除线', 'Remove Formatting', 'Payment history list item that is very long and descriptive text here ok']) {
     assert.equal(kinds(l), undefined, `should not ask for: ${l}`)
   }
   assert.equal(classifyElement({ role: 'AXTextField', value: 'send me a note' }), undefined, 'text fields are not buttons')
@@ -171,8 +176,8 @@ test('sites: normalising, matching, typed URLs, sensitive categories', async () 
   assert.ok(parseTyped(`https://a.com/?d=${'x'.repeat(300)}`).queryLength > 120)
   assert.equal(isAddressBar({ role: 'AXTextField', description: 'smart search field' }), true)
   assert.equal(isAddressBar({ role: 'AXTextField', description: 'Username' }), false)
-  for (const h of ['chase.com', 'www.paypal.com', 'coinbase.com', 'irs.gov', 'mail.google.com', 'icbc.com.cn', 'pay.weixin.qq.com']) assert.ok(sensitiveSite(h), h)
-  for (const h of ['example.com', 'github.com', 'paypalfans.blog', 'news.ycombinator.com']) assert.equal(sensitiveSite(h), undefined, h)
+  for (const h of ['chase.com', 'www.paypal.com', 'coinbase.com', 'irs.gov', 'mail.google.com', 'icbc.com.cn', 'pay.weixin.qq.com', 'crypto.com', 'gemini.com']) assert.ok(sensitiveSite(h), h)
+  for (const h of ['example.com', 'github.com', 'paypalfans.blog', 'news.ycombinator.com', 'gemini.google.com']) assert.equal(sensitiveSite(h), undefined, h)
   assert.equal(isLocalPage('favorites://'), true)
   assert.equal(hostOf('https://www.iana.org/help'), 'iana.org')
 })
