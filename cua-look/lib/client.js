@@ -1,0 +1,302 @@
+window.__ModuleLoader__.load({id:"dsh-cua-look",factory:require=>{var module={exports:{}};var exports=module.exports;
+// Page part of dsh-cua-look: a floating approval card in front of the official Computer Use card, and a small
+// settings section. The card shows the official question and answers it only with the official answers,
+// through the same pending question the official card uses; it adds the app, a recommended answer, keyboard
+// shortcuts and a close button. Written directly in the DSH client module format (no build step).
+const React = require('react')
+const { Button, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
+const h = React.createElement
+const { useEffect, useState, useCallback } = React
+
+// ---- language: always DSH's own interface language ----
+const uiLocale = () => (/^zh/i.test(document.documentElement.lang || navigator.language || '') ? 'zh-CN' : 'en')
+
+const MESSAGES = {
+  en: {
+    nav: 'Computer Use Look',
+    title: 'Computer Use Look',
+    intro: 'Makes the official Computer Use easier to follow and answer. What Computer Use can do stays the same.',
+    card: 'Progress card', cardDesc: 'While Computer Use works, show its steps in a corner of the screen.',
+    fold: 'Fold DeepSeek Harness into the card', foldDesc: 'Only when you were looking at DeepSeek Harness as it started.',
+    recommend: 'Recommended answer', recommendDesc: 'Mark the answer that fits what you asked for.',
+    allow: 'Allow for this conversation', always: 'Always allow', deny: 'Deny',
+    risks: 'What this allows', risksText: 'DeepSeek can open the app if needed, read it, take screenshots and act in it in the background. Some apps restrict automation. You can stop it at any time in DeepSeek Harness.',
+    systemInput: 'Use your mouse and keyboard',
+    shortcuts: { recommended: 'Computer Use: choose the recommended answer', option1: 'Computer Use: choose answer 1', option2: 'Computer Use: choose answer 2', option3: 'Computer Use: choose answer 3', close: 'Computer Use: close the card (deny)' },
+  },
+  'zh-CN': {
+    nav: '电脑操作外观',
+    title: '电脑操作外观',
+    intro: '让官方的电脑操作更容易看清、更容易回答。电脑操作能做的事不变。',
+    card: '进度小窗', cardDesc: '电脑操作进行时，在屏幕角落显示它的每一步。',
+    fold: '把 DeepSeek Harness 收进小窗', foldDesc: '只在开始时你正看着 DeepSeek Harness 的情况下。',
+    recommend: '推荐答案', recommendDesc: '标出符合你要求的那个答案。',
+    allow: '在这个对话中允许', always: '始终允许', deny: '拒绝',
+    risks: '允许后会怎样', risksText: '需要时 DeepSeek 可以打开这个应用、读取内容、截图，并在后台操作它。部分应用会限制自动化操作。你随时可以在 DeepSeek Harness 中停止。',
+    systemInput: '使用你的鼠标和键盘',
+    shortcuts: { recommended: '电脑操作：选择推荐的回答', option1: '电脑操作：选择第 1 个回答', option2: '电脑操作：选择第 2 个回答', option3: '电脑操作：选择第 3 个回答', close: '电脑操作：关闭确认卡片（拒绝）' },
+  },
+}
+const t = () => MESSAGES[uiLocale()] ?? MESSAGES.en
+
+const api = async (path, payload) => {
+  const url = new URL(`api/cua-look/${path}`, document.baseURI).toString()
+  const res = await fetch(url, payload === undefined
+    ? { credentials: 'same-origin', cache: 'no-store' }
+    : { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+  const body = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }))
+  if (!res.ok || body.ok === false) throw new Error(body.error || `HTTP ${res.status}`)
+  return body
+}
+
+/** Tell the plugin which language DSH's interface is in: the progress card follows it. */
+let reportedLocale = ''
+async function reportAppLocale() {
+  const lang = uiLocale()
+  if (lang === reportedLocale) return
+  reportedLocale = lang
+  try { await api('app-locale', { locale: lang }) } catch { reportedLocale = '' }
+}
+
+const STYLES = `
+.dcl-ask { position: relative; border: 1px solid var(--dsw-alias-border-l3, rgba(127,127,127,.22)); border-radius: 14px; padding: 16px 44px 16px 18px; display: flex; flex-direction: column; gap: 10px; background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, Canvas)); color: var(--dsw-alias-label-primary, CanvasText); box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 6px 18px rgba(0,0,0,.06); }
+.dcl-ask-close { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-tertiary, #8a8f98); font-size: 20px; line-height: 1; cursor: pointer; }
+.dcl-ask-close:hover:not(:disabled) { background: rgba(127,127,127,.12); color: var(--dsw-alias-label-primary, inherit); }
+.dcl-ask-app { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 500; }
+.dcl-icon { width: 28px; height: 28px; border-radius: 7px; flex: none; object-fit: contain; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 500; }
+.dcl-icon.letter { background: var(--dsw-alias-bg-module-platform, rgba(127,127,127,.14)); color: var(--dsw-alias-label-secondary, #8a8f98); }
+.dcl-ask-title { font-size: 14.5px; font-weight: 500; line-height: 22px; }
+.dcl-ask-detail { font-size: 13px; line-height: 20px; white-space: pre-wrap; color: var(--dsw-alias-label-secondary, #8a8f98); max-height: 200px; overflow-y: auto; }
+.dcl-ask-why { font-size: 12px; color: var(--dsw-alias-label-tertiary, #8a8f98); margin-top: -6px; }
+.dcl-ask-risks { font-size: 12px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.dcl-ask-risks summary { cursor: pointer; width: fit-content; }
+.dcl-ask-risks p { margin: 6px 0 0; line-height: 18px; }
+.dcl-ask-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.dcl-opt { display: inline-flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px; border-radius: 9px; border: 0; font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; background: rgba(127,127,127,.12); color: var(--dsw-alias-label-primary, inherit); }
+.dcl-opt:hover:not(:disabled) { background: rgba(127,127,127,.2); }
+.dcl-opt.primary { background: var(--dsw-alias-label-primary, CanvasText); color: var(--dsw-alias-bg-base, Canvas); }
+.dcl-opt.primary:hover:not(:disabled) { opacity: .9; }
+.dcl-opt:disabled { opacity: .5; cursor: default; }
+.dcl-keys { display: inline-flex; gap: 2px; margin-left: 2px; }
+.dcl-keys kbd { font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px;
+  color: color-mix(in srgb, currentColor 62%, transparent); background: color-mix(in srgb, currentColor 8%, transparent); border: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.dcl-opt.primary .dcl-keys kbd { color: color-mix(in srgb, currentColor 78%, transparent); background: color-mix(in srgb, currentColor 14%, transparent); border-color: color-mix(in srgb, currentColor 24%, transparent); }
+.dcl { display: flex; flex-direction: column; max-width: 760px; color: var(--dsw-alias-label-primary); padding-bottom: 24px; }
+.dcl-heading { margin: 0; font-size: 18px; font-weight: 600; line-height: 26px; }
+.dcl-intro { color: var(--dsw-alias-label-tertiary); margin: 4px 0 8px; font-size: 13px; line-height: 20px; }
+.dcl-row { border-bottom: .5px solid var(--dsw-alias-border-l2); display: flex; align-items: center; gap: 12px; padding: 14px 0; }
+.dcl-row:last-child { border-bottom: none; }
+.dcl-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-right: 24px; }
+.dcl-row-title { font-size: 14px; line-height: 22px; }
+.dcl-row-desc { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.dcl-error { color: var(--dsw-alias-state-error-primary, #e5484d); font-size: 12px; margin: 8px 0 0; }
+`
+
+// ---- the approval card ----
+// Official approval questions: application access, and (older and newer names) use of the system mouse and keyboard.
+const IDS = new Set(['cua-app-access', 'cua-mouse-control', 'cua-system-input'])
+const subscribers = new Set()
+let version = 0
+const bump = () => { version++; for (const fn of subscribers) fn() }
+const useStore = (read) => { React.useSyncExternalStore((fn) => { subscribers.add(fn); return () => subscribers.delete(fn) }, () => version); return read() }
+
+/** The card currently open, which the shortcuts act on, and the questions already answered. */
+let open
+const answered = new Set()
+
+const SHORTCUTS = [
+  { id: 'cua-look.card.recommended', key: 'recommended', binding: { code: 'Enter', modifiers: ['primary', 'shift'] } },
+  { id: 'cua-look.card.option1', key: 0, binding: { code: 'Digit1', modifiers: ['primary'] } },
+  { id: 'cua-look.card.option2', key: 1, binding: { code: 'Digit2', modifiers: ['primary'] } },
+  { id: 'cua-look.card.option3', key: 2, binding: { code: 'Digit3', modifiers: ['primary'] } },
+  { id: 'cua-look.card.close', key: 'close', binding: { code: 'Period', modifiers: ['primary'] } },
+]
+// Default keys for the desktop app only: the web app accepts few combinations and would reject them.
+const PROFILES = ['desktop:macos', 'desktop:windows', 'desktop:linux']
+let shortcutCatalog = { getSnapshot: () => [], subscribe: () => () => {} }
+const useKeys = (id) => {
+  const catalog = React.useSyncExternalStore(shortcutCatalog.subscribe, shortcutCatalog.getSnapshot)
+  return (catalog ?? []).find(e => e.id === id)?.keys ?? []
+}
+
+const KEY_SYMBOLS = { Enter: '↩', Return: '↩', Backspace: '⌫', Delete: '⌦', Escape: 'esc', Esc: 'esc', Tab: '⇥', Space: '␣', Shift: '⇧', Cmd: '⌘', Command: '⌘', Ctrl: '⌃', Control: '⌃', Alt: '⌥', Option: '⌥' }
+function Keycaps({ keys }) {
+  if (!keys?.length) return null
+  return h('span', { className: 'dcl-keys', 'aria-hidden': true }, keys.map((k, i) => h('kbd', { key: i }, KEY_SYMBOLS[k] ?? k)))
+}
+
+/** The official answers, with our wording, in the official order; the last one refuses. */
+function cardModel(card, resolveText) {
+  const s = t()
+  const { item, intent } = card
+  const shown = (official, fallback) => (typeof official === 'object' && official ? resolveText(official) : fallback)
+  const options = [{ answer: intent.approve, label: shown(intent.display?.approve, s.allow) }]
+  if (intent.always) options.push({ answer: intent.always, label: s.always })
+  options.push({ answer: intent.reject, label: s.deny })
+  // The recommendation marks one of them; "always" is never recommended.
+  const pick = card.recommend?.pick
+  const rec = pick === 'deny' ? options.length - 1 : 0
+  return { options, rec, close: options.length - 1, why: card.recommend?.why ?? '', title: shown(intent.display?.question, item.question), detail: shown(intent.display?.detail, item.detail ?? '') }
+}
+
+function answer(card, value) {
+  if (!card || answered.has(card.item.id + card.pending.key)) return
+  const key = card.item.id + card.pending.key
+  answered.add(key); bump()
+  Promise.resolve().then(() => card.pending.answer({ answers: [{ id: card.item.id, selected: [value] }] }))
+    .catch(() => { answered.delete(key); bump() })
+}
+
+function runShortcut(key, resolveText) {
+  if (!open) return false
+  const m = cardModel(open, resolveText)
+  const index = key === 'recommended' ? m.rec : key === 'close' ? m.close : key
+  const option = m.options[index]
+  if (!option) return false
+  answer(open, option.answer)
+  return true
+}
+
+/** The app's icon as the official question gives it, or its first letter. */
+function AppIcon({ subject }) {
+  const icon = subject?.icon
+  const src = typeof icon === 'string' ? icon : icon?.src ?? icon?.url ?? (icon?.data ? `data:${icon.mimeType ?? icon.mediaType ?? 'image/png'};base64,${icon.data}` : undefined)
+  const [failed, setFailed] = useState(false)
+  if (src && !failed && /^(data:|https?:|blob:|\/)/.test(src)) return h('img', { className: 'dcl-icon', src, alt: '', onError: () => setFailed(true) })
+  return h('span', { className: 'dcl-icon letter', 'aria-hidden': true }, (subject?.name || '?').slice(0, 1).toUpperCase())
+}
+
+function OptionButton({ option, primary, shortcutId, disabled, onClick }) {
+  const keys = useKeys(shortcutId)
+  return h('button', { type: 'button', className: `dcl-opt${primary ? ' primary' : ''}`, disabled, title: keys.join('') || undefined, onClick },
+    h('span', null, option.label), h(Keycaps, { keys }))
+}
+
+/** The card, drawn in the input area in front of the official one. */
+function ApprovalCard({ matched, resolveText }) {
+  const { pending, item, intent, sessionId } = matched
+  const s = t()
+  const [recommend, setRecommend] = useState(undefined)
+  const app = intent.subject?.name ?? ''
+  const card = { pending, item, intent, recommend }
+  // Tell the plugin an approval waits (DSH comes back from the progress card), and ask for the recommendation.
+  useEffect(() => {
+    let live = true
+    if (sessionId) {
+      void api('pending', { sessionId, app: app || s.systemInput }).catch(() => {})
+      api(`recommend?session=${encodeURIComponent(sessionId)}&app=${encodeURIComponent(app)}`)
+        .then(r => { if (live && item.id === 'cua-app-access') setRecommend(r.recommend ?? undefined) }).catch(() => {})
+    }
+    return () => { live = false; if (sessionId) void api('pending', { sessionId, app: null }).catch(() => {}) }
+  }, [sessionId, item.id, app])
+  useEffect(() => { open = card; bump(); return () => { if (open?.pending === pending) { open = undefined; bump() } } })
+  const busy = useStore(() => answered.has(item.id + pending.key))
+  const m = cardModel(card, resolveText)
+  const closeKeys = useKeys('cua-look.card.close')
+  // The recommended answer leads; the rest keep their order.
+  const order = [m.rec, ...m.options.map((_, i) => i).filter(i => i !== m.rec)]
+  return h('div', { className: 'dcl-ask', 'data-cua-look-card': item.id },
+    h('button', {
+      type: 'button', className: 'dcl-ask-close', disabled: busy, 'aria-label': s.deny,
+      title: `${s.deny}${closeKeys.length ? ` (${closeKeys.join('')})` : ''}`, onClick: () => answer(card, intent.reject),
+    }, '×'),
+    app ? h('div', { className: 'dcl-ask-app' }, h(AppIcon, { subject: intent.subject }), h('span', null, app)) : null,
+    h('div', { className: 'dcl-ask-title' }, m.title),
+    m.detail ? h('div', { className: 'dcl-ask-detail' }, m.detail) : null,
+    m.why ? h('div', { className: 'dcl-ask-why' }, m.why) : null,
+    item.id === 'cua-app-access' ? h('details', { className: 'dcl-ask-risks' }, h('summary', null, s.risks), h('p', null, s.risksText)) : null,
+    h('div', { className: 'dcl-ask-actions' }, order.map(i => h(OptionButton, {
+      key: m.options[i].answer, option: m.options[i], primary: i === m.rec, disabled: busy,
+      shortcutId: i === m.rec ? 'cua-look.card.recommended' : `cua-look.card.option${i + 1}`,
+      onClick: () => answer(card, m.options[i].answer),
+    }))))
+}
+
+function selectApproval({ sessionId, pendingInteraction: p }) {
+  if (p?.kind !== 'question' || p.questions?.length !== 1) return null
+  const item = p.questions[0]
+  if (!IDS.has(item.id) || item.intent?.kind !== 'approval') return null
+  return { pending: p, item, intent: item.intent, sessionId }
+}
+
+// ---- settings: a short section in DSH's own style ----
+function Row({ title, desc, children }) {
+  return h('div', { className: 'dcl-row' },
+    h('div', { className: 'dcl-row-text' }, h('div', { className: 'dcl-row-title' }, title), desc ? h('div', { className: 'dcl-row-desc' }, desc) : null),
+    children)
+}
+
+function LookSection() {
+  const s = t()
+  const [state, setState] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(async () => {
+    try { setState(await api('state')); setError('') } catch (e) { setError(e.message) }
+  }, [])
+  useEffect(() => { void reportAppLocale(); void load() }, [load])
+  const set = async (name, value) => {
+    setBusy(true)
+    try { await api('setting', { name, value }); await load() } catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  const flag = (name) => h(Switch, { checked: Boolean(state?.flags?.[name]), disabled: busy || !state, label: s[name], onChange: (v) => { void set(name, v) } })
+  return h('div', { className: 'dcl' },
+    h('h2', { className: 'dcl-heading' }, s.title),
+    h('p', { className: 'dcl-intro' }, s.intro),
+    error ? h('div', { className: 'dcl-error' }, error) : null,
+    h(Row, { title: s.card, desc: s.cardDesc }, flag('card')),
+    h(Row, { title: s.fold, desc: s.foldDesc }, flag('fold')),
+    h(Row, { title: s.recommend, desc: s.recommendDesc }, flag('recommend')))
+}
+
+function Icon({ size = 16 }) {
+  return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { display: 'block' } },
+    h('rect', { x: 1.5, y: 2.5, width: 13, height: 9, rx: 1.6, stroke: 'currentColor', strokeWidth: 1.3 }),
+    h('path', { d: 'M6 14h4M8 11.5V14', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+    h('circle', { cx: 11.2, cy: 5.3, r: 1.4, fill: 'currentColor' }))
+}
+
+exports.apply = function apply(ctx) {
+  const style = document.createElement('style')
+  style.dataset.plugin = 'dsh-cua-look'
+  style.textContent = STYLES
+  document.head.append(style)
+  ctx.effect(() => () => { style.remove() }, 'dsh-cua-look: styles')
+  void reportAppLocale()
+
+  // The official card registers at priority -1; the lowest number renders, so this card comes first and the
+  // official one stays as the fallback for anything this card does not recognise.
+  const resolveText = (text) => (ctx.locale?.resolveText ? ctx.locale.resolveText(text) : text?.[uiLocale().slice(0, 2)] ?? text?.en ?? '')
+  ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+    name: 'conversation.composer', priority: -2, select: selectApproval, inject: () => ({ resolveText }),
+  }, ApprovalCard))
+
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: 'dsh-cua-look', order: 62, label: () => t().nav,
+  }, LookSection))
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({ name: 'settings.section.icon', key: 'dsh-cua-look' }, Icon))
+
+  ctx.inject(['shortcuts'], (scope) => {
+    shortcutCatalog = scope.shortcuts.catalog
+    bump()
+    for (const sc of SHORTCUTS) {
+      const command = (defaults) => ({
+        id: sc.id, label: () => t().shortcuts[sc.key === 'recommended' || sc.key === 'close' ? sc.key : `option${sc.key + 1}`],
+        aliases: [], defaults, regions: ['page', 'editable', 'terminal'], modals: [],
+        resolve: () => (open ? { status: 'handled', run: () => { runShortcut(sc.key, resolveText) } } : { status: 'pass' }),
+      })
+      scope.effect(() => {
+        // Try the default on every desktop platform, then on this Mac alone; if it is taken, register the command
+        // unbound so the user can pick keys in DSH's keyboard settings.
+        for (const profiles of [PROFILES, ['desktop:macos'], []]) {
+          try { return scope.shortcuts.register(command(Object.fromEntries(profiles.map(p => [p, sc.binding])))) } catch (error) {
+            if (profiles.length === 0) { console.warn(`dsh-cua-look: shortcut ${sc.id}:`, error); return () => {} }
+          }
+        }
+        return () => {}
+      }, `dsh-cua-look: shortcut ${sc.id}`)
+    }
+    scope.effect(() => () => { shortcutCatalog = { getSnapshot: () => [], subscribe: () => () => {} }; bump() }, 'dsh-cua-look: shortcut catalog')
+  })
+}
+return module.exports}});

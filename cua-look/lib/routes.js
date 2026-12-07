@@ -1,0 +1,53 @@
+// Routes for the page part of the plugin. They only change how things look: nothing here answers an
+// approval or acts on an app (approvals are answered in the page, through DSH's own question channel).
+import { recommendAccess } from './recommend.js'
+import { t as translate } from './i18n.js'
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
+}
+async function body(request) { try { return await request.json() } catch { return {} } }
+
+export function registerRoutes({ connection, live, prefs, log, language }) {
+  const route = (path, methods, handler) => connection.fetch.register({
+    path: `/api/cua-look/${path}`,
+    methods,
+    requestBody: 'buffered',
+    fetch: async (request) => {
+      try { return json({ ok: true, ...(await handler(request)) }) } catch (error) {
+        return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400)
+      }
+    },
+  })
+
+  route('state', ['GET'], async () => ({ flags: prefs.flags(), active: Boolean(live.active) }))
+
+  route('setting', ['POST'], async (request) => {
+    const { name, value } = await body(request)
+    return { [name]: prefs.setFlag(name, value === true) }
+  })
+
+  route('app-locale', ['POST'], async (request) => ({ appLocale: prefs.setAppLocale((await body(request)).locale) ?? null }))
+
+  // An approval card is waiting (app) or was answered (app: null) in a conversation.
+  route('pending', ['POST'], async (request) => {
+    const { sessionId, app } = await body(request)
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error('missing sessionId')
+    await live.setPending(sessionId, typeof app === 'string' && app ? app : null)
+    return {}
+  })
+
+  // The recommended answer for an approval, judged from what the user wrote in that conversation.
+  route('recommend', ['GET'], async (request) => {
+    const q = new URL(request.url, 'http://x/').searchParams
+    if (!prefs.flag('recommend')) return { recommend: null }
+    const app = q.get('app') ?? ''
+    const sessionId = q.get('session') ?? ''
+    const r = recommendAccess({ userText: live.feed.get(sessionId)?.userText ?? '', apps: app ? [{ name: app }] : [] })
+    const locale = live.locale(sessionId) ?? language()
+    const why = translate(locale, `recommend.${r.why}`, { apps: (r.vars?.apps ?? []).join(translate(locale, 'list.sep')) })
+    return { recommend: { pick: r.pick, why: translate(locale, 'recommend.prefix', { why }) } }
+  })
+
+  log.debug?.('cua-look: routes ready')
+}

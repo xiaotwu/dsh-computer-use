@@ -4,6 +4,9 @@ A DeepSeek Harness plugin that lets the agent see and operate native macOS appli
 
 设计说明（中文）：[docs/DESIGN.md](docs/DESIGN.md)
 
+
+> DeepSeek Harness now ships its own Computer Use (Experimental). For that, see **[cua-look](cua-look/README.md)**: a companion plugin that improves how the official Computer Use looks and how you answer it, without changing what it can do.
+
 ## Features
 
 | Feature | Description |
