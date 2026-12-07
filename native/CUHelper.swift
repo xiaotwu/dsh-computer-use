@@ -75,7 +75,20 @@ func onMain<T>(_ op: () throws -> T) rethrows -> T {
 
 /// Marker stamped on every synthetic event so the Esc monitor can tell our keys from the user's.
 let syntheticMarker: Int64 = 0x4453_4843 // "DSHC"
-let eventSource = CGEventSource(stateID: .combinedSessionState)
+/// A private event state: the user's held keys and buttons never leak into the agent's events (a held ⌘ would
+/// turn a background scroll into a zoom), and the agent's events never change what the user's keyboard reports.
+let eventSource = CGEventSource(stateID: .privateState)
+
+/// Where the user's pointer is now (full-screen actions put it back afterwards).
+func pointerLocation() -> CGPoint? { CGEvent(source: nil)?.location }
+
+/// Put the user's pointer back where it was before a full-screen action, so the agent borrows it only briefly.
+func restorePointer(_ p: JSON, _ before: CGPoint?) {
+    guard bool(p["restoreCursor"]), let before else { return }
+    usleep(30_000)
+    CGWarpMouseCursorPosition(before)
+    CGAssociateMouseAndMouseCursorPosition(1)
+}
 
 /// Input generation: bumped by Esc or a host "cancelInput", so long typing, key repeats, drags and scrolls
 /// stop between events instead of running to the end after the user said stop.
@@ -151,6 +164,8 @@ func doClickInner(_ p: JSON) throws -> JSON {
     let clicks = max(1, min(3, int(p["clicks"]) ?? 1))
     let flags = try modifierFlags((p["modifiers"] as? [String]) ?? [])
     let holdMs = max(0, int(p["holdMs"]) ?? 0)
+    let before = pid == nil ? pointerLocation() : nil
+    defer { restorePointer(p, before) }
     if pid == nil {
         let move = try mouseEvent(.mouseMoved, point, t.button)
         move.flags = flags
@@ -205,38 +220,48 @@ func doButton(_ p: JSON, down: Bool) throws -> JSON {
 }
 
 func doDrag(_ p: JSON) throws -> JSON {
-    guard let from = p["from"] as? JSON, let to = p["to"] as? JSON else { throw HelperError("BAD_ARGS", "drag needs from/to") }
-    let a = try pointFrom(from), b = try pointFrom(to)
+    // A straight drag (from, to) or one through several points (path: [{x, y}, …], at least two).
+    var points: [CGPoint] = []
+    if let path = p["path"] as? [JSON] { points = try path.map { try pointFrom($0) } }
+    else if let from = p["from"] as? JSON, let to = p["to"] as? JSON { points = [try pointFrom(from), try pointFrom(to)] }
+    guard points.count >= 2, points.count <= 20 else { throw HelperError("BAD_ARGS", "drag needs from/to, or a path of 2 to 20 points") }
     if p["pid"] == nil {
         // Full-screen drags pass through the card at either end, like clicks.
-        return try withPanelPassThrough(a) { try withPanelPassThrough(b) { try doDragInner(p, a, b) } }
+        return try withPanelPassThrough(points[0]) { try withPanelPassThrough(points[points.count - 1]) { try doDragInner(p, points) } }
     }
-    return try doDragInner(p, a, b)
+    return try doDragInner(p, points)
 }
 
-func doDragInner(_ p: JSON, _ a: CGPoint, _ b: CGPoint) throws -> JSON {
+func doDragInner(_ p: JSON, _ points: [CGPoint]) throws -> JSON {
     let pid = int(p["pid"]).map { pid_t($0) }
     let windowId = int(p["windowId"]).map { CGWindowID($0) }
     let t = try mouseTypes(str(p["button"]) ?? "left")
     let steps = max(2, int(p["steps"]) ?? 20)
     let duration = max(50, int(p["durationMs"]) ?? 400)
+    let a = points[0], end = points[points.count - 1]
+    let before = pid == nil ? pointerLocation() : nil
+    defer { restorePointer(p, before) }
     if pid == nil { deliver(try mouseEvent(.mouseMoved, a, t.button), pid: nil, windowId: nil); usleep(20_000) }
     deliver(try mouseEvent(t.down, a, t.button), pid: pid, windowId: windowId)
     usleep(60_000)
     let generation = currentGeneration()
-    for i in 1...steps {
-        if currentGeneration() != generation {
-            // Never leave the button held down.
-            deliver(try mouseEvent(t.up, b, t.button), pid: pid, windowId: windowId)
-            try checkCancelled(generation)
+    // The steps are shared between the segments, so a long path takes about as long as a straight drag.
+    let perSegment = max(2, steps / (points.count - 1))
+    for (from, to) in zip(points, points.dropFirst()) {
+        for i in 1...perSegment {
+            if currentGeneration() != generation {
+                // Never leave the button held down.
+                deliver(try mouseEvent(t.up, end, t.button), pid: pid, windowId: windowId)
+                try checkCancelled(generation)
+            }
+            let f = Double(i) / Double(perSegment)
+            let q = CGPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f)
+            deliver(try mouseEvent(t.drag, q, t.button), pid: pid, windowId: windowId)
+            usleep(useconds_t(duration * 1000 / (perSegment * (points.count - 1))))
         }
-        let f = Double(i) / Double(steps)
-        let q = CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)
-        deliver(try mouseEvent(t.drag, q, t.button), pid: pid, windowId: windowId)
-        usleep(useconds_t(duration * 1000 / steps))
     }
     usleep(60_000)
-    deliver(try mouseEvent(t.up, b, t.button), pid: pid, windowId: windowId)
+    deliver(try mouseEvent(t.up, end, t.button), pid: pid, windowId: windowId)
     return ["dispatched": true]
 }
 
@@ -244,6 +269,8 @@ func doScroll(_ p: JSON) throws -> JSON {
     let point = try pointFrom(p)
     let pid = int(p["pid"]).map { pid_t($0) }
     let dx = Int32(int(p["dx"]) ?? 0), dy = Int32(int(p["dy"]) ?? 0)
+    let before = pid == nil ? pointerLocation() : nil
+    defer { restorePointer(p, before) }
     if pid == nil { deliver(try mouseEvent(.mouseMoved, point, .left), pid: nil, windowId: nil); usleep(15_000) }
     // Deliver in small ticks: many apps ignore one huge delta.
     let ticks = max(abs(dx), abs(dy))
@@ -994,7 +1021,46 @@ func focusAt(_ p: JSON) throws -> JSON {
     guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid_t(pid)), Float(point.x), Float(point.y), &el) == .success, let el,
           editableRoles.contains((axValue(el, kAXRoleAttribute) as String?) ?? "") else { return ["focused": false] }
     let err = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-    return ["focused": err == .success]
+    // A click in a text view that ignores background mouse events still puts the caret where it landed.
+    var caret = false
+    if bool(p["caret"]), let r = textRange(el, at: point) {
+        var at = CFRange(location: r.location, length: 0)
+        caret = AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, AXValueCreate(.cfRange, &at)!) == .success
+    }
+    return ["focused": err == .success, "caret": caret]
+}
+
+/// The character range of text under a screen point (AXRangeForPosition), for text views that support it.
+func textRange(_ el: AXUIElement, at point: CGPoint) -> CFRange? {
+    var pt = point
+    guard let value = AXValueCreate(.cgPoint, &pt) else { return nil }
+    var out: CFTypeRef?
+    guard AXUIElementCopyParameterizedAttributeValue(el, "AXRangeForPosition" as CFString, value, &out) == .success, let out,
+          CFGetTypeID(out) == AXValueGetTypeID() else { return nil }
+    var r = CFRange()
+    return AXValueGetValue(out as! AXValue, .cfRange, &r) ? r : nil
+}
+
+/**
+ * Select the text between two points of one text view through accessibility, in the background: what a drag
+ * across text does, for text views that ignore mouse events posted to a window that is not in front.
+ * Password fields are never touched. Returns selected: false when the points are not in the same text view.
+ */
+func selectText(_ p: JSON) throws -> JSON {
+    guard let pid = int(p["pid"]), let from = p["from"] as? JSON, let to = p["to"] as? JSON else { throw HelperError("BAD_ARGS", "missing pid, from or to") }
+    let a = try pointFrom(from), b = try pointFrom(to)
+    let app = AXUIElementCreateApplication(pid_t(pid))
+    var ea: AXUIElement?, eb: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(app, Float(a.x), Float(a.y), &ea) == .success, let ea,
+          AXUIElementCopyElementAtPosition(app, Float(b.x), Float(b.y), &eb) == .success, let eb, CFEqual(ea, eb) else { return ["selected": false] }
+    let role = (axValue(ea, kAXRoleAttribute) as String?) ?? ""
+    guard editableRoles.contains(role), role != "AXSecureTextField", let ra = textRange(ea, at: a), let rb = textRange(ea, at: b) else { return ["selected": false, "role": role] }
+    let start = min(ra.location, rb.location)
+    let end = max(ra.location + (rb.location >= ra.location ? 0 : ra.length), rb.location + (rb.location >= ra.location ? rb.length : 0))
+    var sel = CFRange(location: start, length: max(0, end - start))
+    AXUIElementSetAttributeValue(ea, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    guard AXUIElementSetAttributeValue(ea, kAXSelectedTextRangeAttribute as CFString, AXValueCreate(.cfRange, &sel)!) == .success else { return ["selected": false, "role": role] }
+    return ["selected": true, "role": role, "length": sel.length]
 }
 
 /// Press the web control under a point through accessibility. A browser can drop mouse events posted to a
@@ -2821,6 +2887,7 @@ func handle(_ method: String, _ p: JSON) throws -> Any {
     case "elementAt": return try elementAt(p)
     case "focusAt": return try focusAt(p)
     case "pressAt": return try pressAt(p)
+    case "selectText": return try selectText(p)
     case "pageURL": return try pageURL(p)
     case "browserPage": return try browserPage(p)
     case "browserTab": return try browserTab(p)

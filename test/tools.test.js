@@ -143,7 +143,7 @@ test('registers the computer-use tool surface and a prompt section', async () =>
   const t = await setup()
   try {
     for (const name of ['request_access', 'list_granted_applications', 'list_apps', 'open_application', 'request_full_control',
-      'release_full_control', 'switch_display', 'app_screenshot', 'app_click', 'app_type', 'app_key', 'app_scroll', 'app_drag',
+      'release_full_control', 'switch_display', 'app_screenshot', 'app_click', 'app_type', 'app_key', 'app_scroll', 'app_drag', 'app_hover',
       'app_zoom', 'app_ax_find', 'app_menu', 'app_focus', 'app_list_windows', 'app_bring_to_current_space', 'app_release',
       'app_batch', 'browser_read', 'browser_navigate', 'browser_tab', 'screenshot', 'left_click', 'right_click', 'double_click', 'triple_click', 'middle_click', 'mouse_move',
       'left_click_drag', 'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'zoom', 'cursor_position',
@@ -583,7 +583,10 @@ test('a background click on a text box also gives it keyboard focus', async () =
     await t.call('app_screenshot', { app: 'Notes' })
     t.fake.pointInfo = { found: true, role: 'AXTextField' }
     await t.call('app_click', { app: 'Notes', coordinate: [100, 100] })
-    assert.deepEqual(t.fake.calls.findLast(c => c.method === 'focusAt').params, { x: 300, y: 250, pid: 501 })
+    assert.deepEqual(t.fake.calls.findLast(c => c.method === 'focusAt').params, { x: 300, y: 250, pid: 501, caret: true }, 'a native text box also gets the caret where the click landed')
+    t.fake.pointInfo = { found: true, role: 'AXTextField', inWebArea: true }
+    await t.call('app_click', { app: 'Notes', coordinate: [100, 100] })
+    assert.equal(t.fake.calls.findLast(c => c.method === 'focusAt').params.caret, false, 'web pages place their own caret')
     t.fake.pointInfo = { found: true, role: 'AXButton' }
     const before = t.fake.calls.filter(c => c.method === 'focusAt').length
     await t.call('app_click', { app: 'Notes', coordinate: [100, 100] })
@@ -1433,5 +1436,67 @@ test('safeguards: built from the current configuration, with turned-off ones mar
     assert.equal(r.rules.find(x => x.id === 'flow').on, false)
     await t.route('block', { app: 'Notes' })
     assert.match((await t.route('safeguards?locale=en')).rules.find(x => x.id === 'never').text, /Notes/, 'a change shows on the next request')
+  } finally { t.restore() }
+})
+
+test('background control: hover, held keys, path drags and the clipboard work without full-screen control or the pointer', async () => {
+  const t = await setup()
+  const last = (m) => t.fake.calls.filter(c => c.method === m).at(-1)?.params
+  try {
+    await t.call('request_access', { apps: ['Notes'], clipboard_read: true, clipboard_write: true })
+    await t.call('app_screenshot', { app: 'Notes' })
+
+    const hover = await t.call('app_hover', { app: 'Notes', coordinate: [100, 50], wait: 0 })
+    assert.match(hover.value.text, /Hovered at \[100, 50\] in Notes \(background; the pointer did not move\)/)
+    assert.equal(last('move').pid, APPS.notes.pid, 'the move goes to the app, not to the real pointer')
+
+    await t.call('app_key', { app: 'Notes', keys: 'Down', hold: 0.1 })
+    const toggles = t.fake.calls.filter(c => c.method === 'keyDown' || c.method === 'keyUp').map(c => [c.method, c.params.key, c.params.pid])
+    assert.deepEqual(toggles, [['keyDown', 'Down', APPS.notes.pid], ['keyUp', 'Down', APPS.notes.pid]])
+
+    await t.call('app_drag', { app: 'Notes', points: [[10, 10], [50, 10], [50, 50]] })
+    const drag = last('drag')
+    assert.equal(drag.path.length, 3)
+    assert.equal(drag.pid, APPS.notes.pid)
+    await assert.rejects(t.call('app_drag', { app: 'Notes', points: [[10, 10]] }), /BAD_ARGS/)
+
+    assert.equal((await t.call('write_clipboard', { text: 'hello' })).value.text, 'Wrote 5 characters to the clipboard.', 'no full-screen control needed')
+    await t.call('read_clipboard', {})
+
+    // Under full-screen control the pointer is put back after each click.
+    await t.call('request_full_control', { reason: 'test' })
+    await t.call('screenshot', {})
+    await t.call('left_click', { coordinate: [10, 10] })
+    const full = t.fake.calls.filter(c => c.method === 'click' && c.params.pid === undefined).at(-1)
+    assert.equal(full?.params.restoreCursor, true)
+  } finally { t.restore() }
+})
+
+test('hover on a web page borrows the pointer only while the user is idle and the window is on top', async () => {
+  const t = await setup()
+  const realMoves = () => t.fake.calls.filter(c => c.method === 'move' && c.params.pid === undefined)
+  try {
+    await t.call('request_access', { apps: ['Google Chrome'], browser_control: true, sites: ['example.com'], reason: 'test' })
+    t.fake.page = 'https://example.com/'
+    await t.call('app_screenshot', { app: 'Google Chrome' })
+    t.fake.idle = 0.3
+    assert.match((await t.call('app_hover', { app: 'Google Chrome', coordinate: [20, 20], wait: 0 })).value.text, /Not hovered.*using the mouse or keyboard right now/)
+    t.fake.idle = 30
+    assert.match((await t.call('app_hover', { app: 'Google Chrome', coordinate: [20, 20], wait: 0 })).value.text, /Not hovered.*another window covers that point/)
+    assert.equal(realMoves().length, 0, 'the real pointer was never moved')
+  } finally { t.restore() }
+})
+
+test('a drag across text in a native text view selects it through accessibility', async () => {
+  const t = await setup()
+  try {
+    await t.call('request_access', { apps: ['Notes'] })
+    await t.call('app_screenshot', { app: 'Notes' })
+    t.fake.pointInfo = { found: true, role: 'AXTextArea' }
+    const real = t.fake.request.bind(t.fake)
+    t.fake.request = async (method, params) => (method === 'selectText' ? (t.fake.calls.push({ method, params }), { selected: true, length: 9 }) : real(method, params))
+    const r = await t.call('app_drag', { app: 'Notes', start_coordinate: [10, 10], coordinate: [60, 10] })
+    assert.match(r.value.text, /Selected 9 characters .* \(through accessibility, in the background\)/)
+    assert.equal(t.fake.calls.filter(c => c.method === 'drag').length, 0, 'no mouse events were needed')
   } finally { t.restore() }
 })
