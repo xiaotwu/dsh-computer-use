@@ -6,7 +6,7 @@ A look-and-feel companion for DeepSeek Harness's official **Computer Use (Experi
 
 | | |
 |---|---|
-| Approval card | When Computer Use asks to use an app, a floating card appears in front of the official one: the app's icon and name, the official question, a **recommended answer** judged from what you asked for in your own words ("Always allow" is never recommended), and a short note on what allowing means. Answer with one click or the keyboard: **⇧⌘↩** the recommended answer, **⌘1–⌘3** each answer, **⌘.** or **×** denies. Rebind them in DSH's keyboard settings; the keycaps on the buttons follow. |
+| Approval card | When Computer Use asks to use an app, a floating card appears **in the conversation**, right after the step that asked, in place of the official one (the input area keeps a one-line pointer to it; if the page's layout is not what the plugin expects, the card shows in the input area instead): the app's icon and name, the official question, a **recommended answer** judged from what you asked for in your own words ("Always allow" is never recommended), and a short note on what allowing means. Answer with one click or the keyboard: **⇧⌘↩** the recommended answer, **⌘1–⌘3** each answer, **⌘.** or **×** denies. Rebind them in DSH's keyboard settings; the keycaps on the buttons follow. |
 | Progress card | While Computer Use works, its steps appear in a compact card in a corner of the screen ("Select Chess", "Click “New Game”", "Press ⌘N"), with DeepSeek's latest reply, a box to steer the running turn, **Stop** and **Expand**. If you were looking at DeepSeek Harness when it started, the window folds into the card and grows back when the turn ends; if you were working elsewhere, the card appears without taking your focus. When an approval waits, the card shows it with the same answers (allow for this conversation, always allow, deny) and the recommendation, so you can answer right there or in DeepSeek Harness; the answer goes to the official question exactly as a click on its card would. |
 | Keycaps | Key presses show briefly as keycaps at the bottom of the screen. |
 | Settings | **Settings → Computer Use Look**: turn the progress card, folding DeepSeek Harness into it, and the recommended answer on or off. |
@@ -28,7 +28,7 @@ Everything follows DeepSeek Harness's interface language (English or Simplified 
 
 ```bash
 cd cua-look && pnpm pack
-"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add file:$PWD/dsh-cua-look-0.2.4.tgz
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add file:$PWD/dsh-cua-look-0.3.0.tgz
 ```
 
 Then restart DeepSeek Harness: a newly installed plugin's page part loads when the app starts.

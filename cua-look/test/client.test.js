@@ -22,7 +22,7 @@ function load({ decision = () => null } = {}) {
   const body = src.slice(src.indexOf('\n') + 1, src.lastIndexOf('return module.exports}});'))
   const primitives = { Button: (p) => React.createElement('button', p), Switch: () => React.createElement('input') }
   const mod = { exports: {} }
-  new Function('require', 'module', 'exports', body)((m) => (m === 'react' ? React : primitives), mod, mod.exports)
+  new Function('require', 'module', 'exports', body)((m) => (m === 'react' ? React : m === 'react-dom' ? require('react-dom') : primitives), mod, mod.exports)
   const registered = {}
   mod.exports.apply({ effect() {}, inject() {}, slots: { inject: (name, fn) => fn(), register: (o, c) => { registered[o.name] = { o, c }; return () => {} } } })
   return { mod, calls, registered }
@@ -78,4 +78,37 @@ test('client: an answer picked in the progress card is given to the official que
   await TR.act(async () => { await wait(600) })
   assert.deepEqual(answers, [{ answers: [{ id: 'cua-app-access', selected: ['Always allow'] }] }])
   TR.act(() => root.unmount())
+})
+
+test('client: in a real page the card is mounted in the conversation, after the running call; the input area only points at it', async () => {
+  const { JSDOM } = require('jsdom')
+  const dom = new JSDOM(`<!doctype html><html lang="zh-CN"><body>
+    <div data-conversation-session="s1"><div class="rows">
+      <div data-chat-call-id="c1">run_code 1</div>
+      <div data-chat-call-id="c2">run_code 2</div>
+    </div></div><div id="composer"></div></body></html>`)
+  const saved = { document: globalThis.document, window: globalThis.window }
+  const { registered } = load()
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  try {
+    const ReactDOM = require('react-dom')
+    const answers = []
+    const { o, c } = registered['conversation.composer']
+    const matched = o.select({ sessionId: 's1', pendingInteraction: question(answers) })
+    const { act } = require('react-dom/test-utils')
+    await act(async () => { ReactDOM.render(React.createElement(c, { matched }), dom.window.document.getElementById('composer')); await wait(80) })
+    const doc = dom.window.document
+    const inline = doc.querySelector('[data-cua-look-inline]')
+    assert.ok(inline, 'mounted in the conversation')
+    assert.equal(inline.previousElementSibling.getAttribute('data-chat-call-id'), 'c2', 'right after the newest call row')
+    assert.ok(inline.querySelector('[data-cua-look-card]'), 'the card itself is there')
+    assert.match(doc.getElementById('composer').textContent, /请在上方对话中回答/, 'the input area only points at it')
+    assert.equal(doc.getElementById('composer').querySelector('[data-cua-look-card]'), null)
+    await act(async () => { ReactDOM.unmountComponentAtNode(doc.getElementById('composer')) })
+    assert.equal(doc.querySelector('[data-cua-look-inline]'), null, 'removed once answered')
+  } finally {
+    globalThis.document = saved.document
+    globalThis.window = saved.window
+  }
 })

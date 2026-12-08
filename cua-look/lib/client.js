@@ -5,6 +5,7 @@ window.__ModuleLoader__.load({id:"dsh-cua-look",factory:require=>{var module={ex
 // shortcuts and a close button. While the progress card is up, it offers the same answers; one picked there
 // comes back here and is given to the question the same way. Written in the DSH client module format.
 const React = require('react')
+const ReactDOM = require('react-dom')
 const { Button, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
 const h = React.createElement
 const { useEffect, useState, useCallback } = React
@@ -23,6 +24,7 @@ const MESSAGES = {
     allow: 'Allow for this conversation', always: 'Always allow', deny: 'Deny',
     risks: 'What this allows', risksText: 'DeepSeek can open the app if needed, read it, take screenshots and act in it in the background. Some apps restrict automation. You can stop it at any time in DeepSeek Harness.',
     systemInput: 'Use your mouse and keyboard',
+    answerAbove: 'Answer in the conversation above',
     shortcuts: { recommended: 'Computer Use: choose the recommended answer', option1: 'Computer Use: choose answer 1', option2: 'Computer Use: choose answer 2', option3: 'Computer Use: choose answer 3', close: 'Computer Use: close the card (deny)' },
   },
   'zh-CN': {
@@ -35,6 +37,7 @@ const MESSAGES = {
     allow: '在这个对话中允许', always: '始终允许', deny: '拒绝',
     risks: '允许后会怎样', risksText: '需要时 DeepSeek 可以打开这个应用、读取内容、截图，并在后台操作它。部分应用会限制自动化操作。你随时可以在 DeepSeek Harness 中停止。',
     systemInput: '使用你的鼠标和键盘',
+    answerAbove: '请在上方对话中回答',
     shortcuts: { recommended: '电脑操作：选择推荐的回答', option1: '电脑操作：选择第 1 个回答', option2: '电脑操作：选择第 2 个回答', option3: '电脑操作：选择第 3 个回答', close: '电脑操作：关闭确认卡片（拒绝）' },
   },
 }
@@ -98,6 +101,8 @@ const STYLES = `
 .dcl-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-right: 24px; }
 .dcl-row-title { font-size: 14px; line-height: 22px; }
 .dcl-row-desc { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.dcl-inline { margin: 6px 0 10px; }
+.dcl-pointer { padding: 10px 14px; font-size: 13px; color: var(--dsw-alias-label-secondary, #8a8f98); }
 .dcl-error { color: var(--dsw-alias-state-error-primary, #e5484d); font-size: 12px; margin: 8px 0 0; }
 `
 
@@ -188,6 +193,31 @@ function OptionButton({ option, primary, shortcutId, disabled, onClick }) {
 }
 
 /** The card, drawn in the input area in front of the official one. */
+/**
+ * Where the card goes in the conversation: right after the newest tool call row of this conversation (DSH's
+ * conversation has no slot for that without replacing a row, so the card is mounted next to the row). If the
+ * page's layout is not what this expects, there is no place and the card stays in the input area.
+ */
+function useInlineHost(sessionId) {
+  const [host, setHost] = useState(null)
+  useEffect(() => {
+    if (!sessionId || typeof document?.querySelectorAll !== 'function') return undefined
+    let el
+    const place = () => {
+      const scope = document.querySelector(`[data-conversation-session="${String(sessionId).replace(/["\\]/g, '')}"]`) ?? document
+      const rows = scope.querySelectorAll('[data-chat-call-id]')
+      const row = rows[rows.length - 1]
+      if (!row) { if (el) { el.remove(); el = undefined; setHost(null) } return }
+      if (!el) { el = document.createElement('div'); el.className = 'dcl-inline'; el.dataset.cuaLookInline = '' }
+      if (!el.isConnected || el.previousElementSibling !== row) { row.after(el); setHost(el); diag('inline', 'after the running call', `inline ${sessionId}`) }
+    }
+    place()
+    const timer = setInterval(place, 500)
+    return () => { clearInterval(timer); el?.remove(); setHost(null) }
+  }, [sessionId])
+  return host
+}
+
 /** The page's text translator, set when the plugin starts (official texts come in several languages). */
 let cardResolveText = (text) => (typeof text === 'object' && text ? text[uiLocale().slice(0, 2)] ?? text.en ?? '' : text)
 
@@ -198,6 +228,7 @@ function ApprovalCard({ matched }) {
   const [recommend, setRecommend] = useState(undefined)
   const app = intent.subject?.name ?? ''
   const card = { pending, item, intent, recommend }
+  const host = useInlineHost(sessionId)
   // Ask for the recommendation.
   useEffect(() => {
     let live = true
@@ -226,7 +257,7 @@ function ApprovalCard({ matched }) {
   const closeKeys = useKeys('cua-look.card.close')
   // The recommended answer leads; the rest keep their order.
   const order = [m.rec, ...m.options.map((_, i) => i).filter(i => i !== m.rec)]
-  return h('div', { className: 'dcl-ask', 'data-cua-look-card': item.id },
+  const view = h('div', { className: 'dcl-ask', 'data-cua-look-card': item.id },
     h('button', {
       type: 'button', className: 'dcl-ask-close', disabled: busy, 'aria-label': s.deny,
       title: `${s.deny}${closeKeys.length ? ` (${closeKeys.join('')})` : ''}`, onClick: () => answer(card, intent.reject),
@@ -241,6 +272,9 @@ function ApprovalCard({ matched }) {
       shortcutId: i === m.rec ? 'cua-look.card.recommended' : `cua-look.card.option${i + 1}`,
       onClick: () => answer(card, m.options[i].answer),
     }))))
+  // In the conversation, after the running call; the input area then only points at it.
+  if (host) return h(React.Fragment, null, ReactDOM.createPortal(view, host), h('div', { className: 'dcl-pointer' }, '↑ ', s.answerAbove))
+  return view
 }
 
 function selectApproval({ sessionId, pendingInteraction: p }) {
