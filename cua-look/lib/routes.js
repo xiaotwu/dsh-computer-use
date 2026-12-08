@@ -1,5 +1,7 @@
 // Routes for the page part of the plugin. They only change how things look: nothing here answers an
 // approval or acts on an app (approvals are answered in the page, through DSH's own question channel).
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { recommendAccess } from './recommend.js'
 import { t as translate } from './i18n.js'
 
@@ -8,7 +10,7 @@ function json(body, status = 200) {
 }
 async function body(request) { try { return await request.json() } catch { return {} } }
 
-export function registerRoutes({ connection, live, prefs, log, language }) {
+export function registerRoutes({ connection, live, prefs, log, language, dataDir }) {
   const route = (path, methods, handler) => connection.fetch.register({
     path: `/api/cua-look/${path}`,
     methods,
@@ -21,6 +23,22 @@ export function registerRoutes({ connection, live, prefs, log, language }) {
   })
 
   route('state', ['GET'], async () => ({ flags: prefs.flags(), active: Boolean(live.active) }))
+
+  // A short diagnostic record of what the page part did (loaded, recognised an approval, failed to draw), kept
+  // in <dataDir>/diag.log, newest last and at most 200 lines. It never holds conversation content.
+  const diagFile = join(dataDir, 'diag.log')
+  route('diag', ['POST'], async (request) => {
+    const { event, detail } = await body(request)
+    if (typeof event !== 'string' || !/^[a-z-]{1,40}$/.test(event)) throw new Error('bad event')
+    const line = `${new Date().toISOString()} ${event}${detail ? ` ${String(detail).replace(/\s+/g, ' ').slice(0, 300)}` : ''}\n`
+    try {
+      mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+      appendFileSync(diagFile, line, { mode: 0o600 })
+      const lines = readFileSync(diagFile, 'utf8').split('\n')
+      if (lines.length > 240) writeFileSync(diagFile, lines.slice(-200).join('\n'), { mode: 0o600 })
+    } catch (error) { log.debug?.('cua-look: diag', error) }
+    return {}
+  })
 
   route('setting', ['POST'], async (request) => {
     const { name, value } = await body(request)

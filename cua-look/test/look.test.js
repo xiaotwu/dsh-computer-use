@@ -141,7 +141,7 @@ test('the plugin registers no tools and does not touch the Computer Use provider
   }
   apply(ctx, { dataDir: mkdtempSync(join(tmpdir(), 'cua-look-')), helperPath: '/nonexistent' })
   assert.deepEqual(touched.filter(x => x.startsWith('tools.') || x.startsWith('systemPrompt.') || x === 'computerUse'), [])
-  assert.deepEqual([...routes.keys()].sort(), ['/api/cua-look/app-locale', '/api/cua-look/decision', '/api/cua-look/pending', '/api/cua-look/recommend', '/api/cua-look/setting', '/api/cua-look/state'])
+  assert.deepEqual([...routes.keys()].sort(), ['/api/cua-look/app-locale', '/api/cua-look/decision', '/api/cua-look/diag', '/api/cua-look/pending', '/api/cua-look/recommend', '/api/cua-look/setting', '/api/cua-look/state'])
 
   const call = async (path, payload) => {
     const r = routes.get(`/api/cua-look/${path.split('?')[0]}`)
@@ -150,6 +150,8 @@ test('the plugin registers no tools and does not touch the Computer Use provider
   }
   assert.deepEqual((await call('state')).flags, { card: true, fold: true, recommend: true })
   assert.equal((await call('decision?session=s9')).answer, null, 'no answer unless one was picked in the card')
+  await call('diag', { event: 'matched', detail: 'cua-app-access session=yes' })
+  assert.equal((await call('diag', { event: 'Bad Event!', detail: 'x' })).ok, false, 'only plain event names')
   assert.equal((await call('setting', { name: 'fold', value: false })).fold, false)
   assert.equal((await call('setting', { name: 'tools', value: true })).ok, false, 'only the look settings exist')
   assert.equal((await call('recommend?session=s9&app=Chess')).recommend.pick, 'deny', 'nothing was asked in that conversation')

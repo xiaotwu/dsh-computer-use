@@ -50,6 +50,14 @@ const api = async (path, payload) => {
   return body
 }
 
+/** A line in the plugin's diagnostic record (no conversation content), each key at most once per page. */
+const diagSeen = new Set()
+function diag(event, detail = '', key = `${event} ${detail}`) {
+  if (diagSeen.has(key)) return
+  diagSeen.add(key)
+  void api('diag', { event, detail: String(detail) }).catch(() => {})
+}
+
 /** Tell the plugin which language DSH's interface is in: the progress card follows it. */
 let reportedLocale = ''
 async function reportAppLocale() {
@@ -224,10 +232,30 @@ function ApprovalCard({ matched, resolveText }) {
 }
 
 function selectApproval({ sessionId, pendingInteraction: p }) {
+  if (p?.kind === 'question') diag('question', `${(p.questions ?? []).map(q => q.id).join(',')} intent=${p.questions?.[0]?.intent?.kind ?? 'none'}`, `q ${p.key}`)
   if (p?.kind !== 'question' || p.questions?.length !== 1) return null
   const item = p.questions[0]
   if (!IDS.has(item.id) || item.intent?.kind !== 'approval') return null
+  diag('matched', `${item.id} session=${sessionId ? 'yes' : 'no'}`, `m ${p.key}`)
   return { pending: p, item, intent: item.intent, sessionId }
+}
+
+/** If the full card fails to draw, record why and show a plain card with the same official answers. */
+class SafeApprovalCard extends React.Component {
+  constructor(props) { super(props); this.state = { failed: false } }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error) { diag('render-error', error?.message ?? String(error)) }
+  render() {
+    if (!this.state.failed) return h(ApprovalCard, this.props)
+    const { pending, item, intent } = this.props.matched
+    const s = t()
+    const pick = (value) => { void Promise.resolve().then(() => pending.answer({ answers: [{ id: item.id, selected: [value] }] })) }
+    const plain = (label, value, primary) => h('button', { type: 'button', className: `dcl-opt${primary ? ' primary' : ''}`, onClick: () => pick(value) }, label)
+    return h('div', { className: 'dcl-ask' },
+      h('div', { className: 'dcl-ask-title' }, item.question),
+      item.detail ? h('div', { className: 'dcl-ask-detail' }, item.detail) : null,
+      h('div', { className: 'dcl-ask-actions' }, plain(s.allow, intent.approve, true), intent.always ? plain(s.always, intent.always) : null, plain(s.deny, intent.reject)))
+  }
 }
 
 // ---- settings: a short section in DSH's own style ----
@@ -274,13 +302,18 @@ exports.apply = function apply(ctx) {
   document.head.append(style)
   ctx.effect(() => () => { style.remove() }, 'dsh-cua-look: styles')
   void reportAppLocale()
+  diag('loaded', `locale=${uiLocale()}`)
 
   // The official card registers at priority -1; the lowest number renders, so this card comes first and the
   // official one stays as the fallback for anything this card does not recognise.
   const resolveText = (text) => (ctx.locale?.resolveText ? ctx.locale.resolveText(text) : text?.[uiLocale().slice(0, 2)] ?? text?.en ?? '')
-  ctx.slots.inject('conversation.composer', () => ctx.slots.register({
-    name: 'conversation.composer', priority: -2, select: selectApproval, inject: () => ({ resolveText }),
-  }, ApprovalCard))
+  ctx.slots.inject('conversation.composer', () => {
+    const dispose = ctx.slots.register({
+      name: 'conversation.composer', priority: -2, select: selectApproval, inject: () => ({ resolveText }),
+    }, SafeApprovalCard)
+    diag('registered', 'conversation.composer priority -2')
+    return dispose
+  })
 
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'dsh-cua-look', order: 62, label: () => t().nav,

@@ -57,7 +57,7 @@ export function apply(ctx, userConfig = {}) {
   helper.on('lost', () => { void live.helperLost() })
 
   const mount = (connection) => {
-    try { registerRoutes({ connection, live, prefs, log, language }) } catch (error) { log.warn?.('cua-look: routes unavailable', error) }
+    try { registerRoutes({ connection, live, prefs, log, language, dataDir: base.dataDir }) } catch (error) { log.warn?.('cua-look: routes unavailable', error) }
   }
   if (typeof ctx.inject === 'function') ctx.inject(['connection'], (scope) => mount(scope.connection))
   else if (ctx.get?.('connection')?.fetch?.register) mount(ctx.get('connection'))
