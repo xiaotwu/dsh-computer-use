@@ -299,6 +299,9 @@ function Icon({ size = 16 }) {
     h('circle', { cx: 11.2, cy: 5.3, r: 1.4, fill: 'currentColor' }))
 }
 
+/** Services this page part uses; DSH only lets a plugin reach the services it declares. */
+exports.inject = ['slots', 'locale', 'shortcuts']
+
 exports.apply = function apply(ctx) {
   const style = document.createElement('style')
   style.dataset.plugin = 'dsh-cua-look'
@@ -306,7 +309,7 @@ exports.apply = function apply(ctx) {
   document.head.append(style)
   ctx.effect(() => () => { style.remove() }, 'dsh-cua-look: styles')
   void reportAppLocale()
-  diag('loaded', `locale=${uiLocale()}`)
+  diag('loaded', `locale=${uiLocale()} slots=${(() => { try { return typeof ctx.slots?.inject } catch (e) { return `error: ${e?.message}` } })()}`)
 
   // The official card registers at priority -1; the lowest number renders, so this card comes first and the
   // official one stays as the fallback for anything this card does not recognise.

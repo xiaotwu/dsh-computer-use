@@ -1,6 +1,6 @@
 {
   "name": "dsh-cua-look",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "A look-and-feel companion for DeepSeek Harness's official Computer Use: a floating approval card with a recommended answer and shortcuts, and a progress card while it works. It never changes what Computer Use can do.",
   "type": "module",
   "main": "lib/index.js",
@@ -11,18 +11,49 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./client": "./lib/client.js"
   },
-  "files": ["lib", "bin/look-helper", "native", "scripts", "cordis.patch.yml", "README.md", "LICENSE"],
+  "files": [
+    "lib",
+    "bin/look-helper",
+    "native",
+    "scripts",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.js"
   },
-  "engines": { "node": ">=22" },
-  "peerDependencies": { "@deepseek-ai/cordis": ">=4.0.0 <5" },
-  "peerDependenciesMeta": { "@deepseek-ai/cordis": { "optional": true } },
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.0.0 <5"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    }
+  },
   "dsh": {
     "manifestVersion": 1,
-    "bundle": { "patch": "./cordis.patch.yml" },
-    "client": { "platform": "web", "inject": [] }
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "slots",
+        "locale",
+        "shortcuts"
+      ]
+    }
   },
-  "keywords": ["deepseek-harness", "dsh-plugin", "computer-use", "ui", "macos"]
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "computer-use",
+    "ui",
+    "macos"
+  ]
 }
