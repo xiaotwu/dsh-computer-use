@@ -1,6 +1,6 @@
 {
   "name": "dsh-cua-look",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "A look-and-feel companion for DeepSeek Harness's official Computer Use: a floating approval card with a recommended answer and shortcuts, and a progress card while it works. It never changes what Computer Use can do.",
   "type": "module",
   "main": "lib/index.js",
@@ -55,5 +55,9 @@
     "computer-use",
     "ui",
     "macos"
-  ]
+  ],
+  "devDependencies": {
+    "react": "^18.3.1",
+    "react-test-renderer": "^18.3.1"
+  }
 }

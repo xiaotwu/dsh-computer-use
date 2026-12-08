@@ -107,7 +107,9 @@ const IDS = new Set(['cua-app-access', 'cua-mouse-control', 'cua-system-input'])
 const subscribers = new Set()
 let version = 0
 const bump = () => { version++; for (const fn of subscribers) fn() }
-const useStore = (read) => { React.useSyncExternalStore((fn) => { subscribers.add(fn); return () => subscribers.delete(fn) }, () => version); return read() }
+const subscribe = (fn) => { subscribers.add(fn); return () => subscribers.delete(fn) }
+const getVersion = () => version
+const useStore = (read) => { React.useSyncExternalStore(subscribe, getVersion); return read() }
 
 /** The card currently open, which the shortcuts act on, and the questions already answered. */
 let open
@@ -122,7 +124,11 @@ const SHORTCUTS = [
 ]
 // Default keys for the desktop app only: the web app accepts few combinations and would reject them.
 const PROFILES = ['desktop:macos', 'desktop:windows', 'desktop:linux']
-let shortcutCatalog = { getSnapshot: () => [], subscribe: () => () => {} }
+// Before DSH's shortcut service is ready, an empty catalog. Its snapshot must be the same array every time:
+// React redraws whenever a snapshot changes, and a fresh [] on every read would redraw forever.
+const NO_SHORTCUTS = Object.freeze([])
+const EMPTY_CATALOG = { getSnapshot: () => NO_SHORTCUTS, subscribe: () => () => {} }
+let shortcutCatalog = EMPTY_CATALOG
 const useKeys = (id) => {
   const catalog = React.useSyncExternalStore(shortcutCatalog.subscribe, shortcutCatalog.getSnapshot)
   return (catalog ?? []).find(e => e.id === id)?.keys ?? []
@@ -201,7 +207,9 @@ function ApprovalCard({ matched }) {
     }
     return () => { live = false }
   }, [sessionId, item.id, app])
-  useEffect(() => { open = card; bump(); return () => { if (open?.pending === pending) { open = undefined; bump() } } })
+  // The card the shortcuts act on: kept current on every draw without causing another one (a redraw here would loop).
+  open = card
+  useEffect(() => () => { if (open?.pending === pending) open = undefined }, [pending])
   const busy = useStore(() => answered.has(item.id + pending.key))
   const m = cardModel(card, resolveText)
   // Tell the plugin an approval waits, with the official answers, so the progress card can offer them too; an
@@ -337,7 +345,7 @@ exports.apply = function apply(ctx) {
   register('conversation.composer', () => ctx.slots.register({ name: 'conversation.composer', priority: -2, select: selectApproval }, SafeApprovalCard))
 
   register('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'dsh-cua-look', order: 62, label: () => t().nav }, LookSection))
-  register('settings.section.icon', () => ctx.slots.register({ name: 'settings.section.icon', key: 'dsh-cua-look' }, Icon))
+  register('settings.section.icon', () => ctx.slots.register({ name: 'settings.section.icon', id: 'dsh-cua-look', key: 'dsh-cua-look' }, Icon))
 
   ctx.inject(['shortcuts'], (scope) => {
     shortcutCatalog = scope.shortcuts.catalog
@@ -359,7 +367,7 @@ exports.apply = function apply(ctx) {
         return () => {}
       }, `dsh-cua-look: shortcut ${sc.id}`)
     }
-    scope.effect(() => () => { shortcutCatalog = { getSnapshot: () => [], subscribe: () => () => {} }; bump() }, 'dsh-cua-look: shortcut catalog')
+    scope.effect(() => () => { shortcutCatalog = EMPTY_CATALOG; bump() }, 'dsh-cua-look: shortcut catalog')
   })
 }
 return module.exports}});
