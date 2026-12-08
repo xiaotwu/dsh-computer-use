@@ -1,7 +1,9 @@
 // The progress card. While the official Computer Use acts in a conversation, DeepSeek Harness folds into a
 // compact floating card in a corner of the screen: the conversation title, each action as a step, DeepSeek's
-// latest reply, a box to steer the running turn, Stop and Expand. When an approval waits, DSH comes back so it
-// can be answered there; when the turn ends, the card grows back into DSH. Nothing here acts on any app.
+// latest reply, a box to steer the running turn, Stop and Expand. When an approval waits, the card shows it with
+// the official answers, so it can be answered there or in DSH; when the turn ends, the card grows back into DSH.
+// Nothing here acts on any app, and an answer picked in the card is handed to the page, which gives it to the
+// official question exactly as the official card would.
 import { randomUUID } from 'node:crypto'
 import { resolveLocale, t as translate } from './i18n.js'
 import { SessionFeed } from './feed.js'
@@ -23,8 +25,10 @@ export class LiveView {
     this.feed = new SessionFeed()
     /** @type {undefined | { sessionId: string, hidden: boolean, watching: boolean, lastActivity: number, pending?: { app: string } }} */
     this.active = undefined
-    /** Approvals waiting in each conversation (from the approval card in the page). */
+    /** Approvals waiting in each conversation (from the approval card in the page): app, question, answers. */
     this.pending = new Map()
+    /** Answers picked in the card, waiting for the page to give them to the official question. */
+    this.decisions = new Map()
     /** Conversations whose user pressed Expand: stay out of the way until the turn ends. */
     this.dismissed = new Set()
     this.timer = undefined
@@ -72,14 +76,29 @@ export class LiveView {
     if (!this.active?.hidden) await this.setHostVisible(true)
   }
 
-  /** The page reports an approval waiting (or answered) in a conversation. */
-  async setPending(sessionId, app) {
-    if (app) this.pending.set(sessionId, { app: String(app) }); else this.pending.delete(sessionId)
+  /**
+   * The page reports an approval waiting in a conversation, or that it was answered (info: null).
+   * @param {null | { app: string, title?: string, text?: string, options?: { answer: string, label: string }[] }} info
+   */
+  async setPending(sessionId, info) {
+    if (info) this.pending.set(sessionId, info)
+    else { this.pending.delete(sessionId); this.decisions.delete(sessionId) }
     if (this.active?.sessionId !== sessionId) return
-    // An approval is answered in DSH: bring it back while it waits, fold it again afterwards.
-    if (app && this.active.hidden) await this.setHostVisible(true)
-    else if (!app && !this.active.hidden && this.config.foldHost !== false && this.active.watching) await this.setHostVisible(false)
+    if (info && !this.answerable(info) && this.active.hidden) await this.setHostVisible(true) // answered in DSH only
+    else if (!info && !this.active.hidden && this.config.foldHost !== false && this.active.watching) await this.setHostVisible(false)
     this.schedule()
+  }
+
+  /** Whether the card can offer this approval's answers (two or three of them). */
+  answerable(info) {
+    return this.config.askInPanel !== false && (info?.options?.length ?? 0) >= 2 && info.options.length <= 3
+  }
+
+  /** The answer picked in the card for this conversation's approval, handed over once. */
+  takeDecision(sessionId) {
+    const answer = this.decisions.get(sessionId)
+    this.decisions.delete(sessionId)
+    return answer
   }
 
   /** A turn that never reports its end must not leave DSH hidden. */
@@ -120,6 +139,7 @@ export class LiveView {
       if ((x.method === 'typeText' || x.method === 'paste') && x.status === 'running') return l('typing')
       return x.status === 'error' ? l('failed', { step: text }) : text
     }
+    const choice = pending && this.answerable(pending) && !this.decisions.has(id) ? pending : undefined
     const steps = s.steps.map(x => ({ label: label(x), status: x.status === 'error' ? 'error' : x.status })).filter(x => x.label)
     const running = [...s.steps].reverse().find(x => x.status === 'running')
     return {
@@ -131,7 +151,17 @@ export class LiveView {
       state: pending ? 'needs-input' : 'running',
       steps: steps.slice(-MAX_STEPS),
       reply: s.reply || (s.running ? l('thinking') : ''),
-      needsInput: pending && this.active.hidden ? l('needs') : '',
+      needsInput: pending && !choice && this.active.hidden ? l('needs') : '',
+      ...(choice ? {
+        takeover: {
+          title: choice.title || l('approval', { app: choice.app }),
+          text: choice.text ?? '',
+          done: choice.options[0].label,
+          middle: choice.options.length > 2 ? choice.options[1].label : undefined,
+          cancel: choice.options.at(-1).label,
+        },
+        status: l('choose'),
+      } : {}),
       labels: { open: l('open'), placeholder: l('placeholder'), stop: l('stop'), collapse: l('collapse'), expand: l('expand'), send: l('send') },
     }
   }
@@ -171,6 +201,17 @@ export class LiveView {
     if (!active) return
     const controller = this.ctx.get?.('sessionController')
     switch (event.action) {
+      case 'takeover-done': case 'takeover-middle': case 'takeover-cancel': {
+        // The user picked an answer in the card: the page gives it to the official question.
+        const info = this.pending.get(active.sessionId)
+        if (!info || !this.answerable(info)) return
+        const i = event.action === 'takeover-done' ? 0 : event.action === 'takeover-cancel' ? info.options.length - 1 : 1
+        const picked = info.options[i]
+        if (!picked) return
+        this.decisions.set(active.sessionId, picked.answer)
+        this.schedule()
+        return
+      }
       case 'expand':
         this.dismissed.add(active.sessionId)
         await this.exit('expanded')

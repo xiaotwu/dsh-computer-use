@@ -9,6 +9,7 @@ export default {
     working: 'DeepSeek is using your computer',
     needs: 'Waiting for you in DeepSeek Harness',
     approval: 'Approve {app} in DeepSeek Harness',
+    choose: 'Answer here, or in DeepSeek Harness',
     open: 'Open',
     collapse: 'Collapse',
     expand: 'Open DeepSeek Harness',

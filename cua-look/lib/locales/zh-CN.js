@@ -8,6 +8,7 @@ export default {
     working: 'DeepSeek 正在使用你的电脑',
     needs: '在 DeepSeek Harness 里等你处理',
     approval: '请在 DeepSeek Harness 里确认是否允许使用 {app}',
+    choose: '在这里回答，或回到 DeepSeek Harness 回答',
     open: '打开',
     collapse: '收起',
     expand: '打开 DeepSeek Harness',

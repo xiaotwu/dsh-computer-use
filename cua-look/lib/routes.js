@@ -31,10 +31,21 @@ export function registerRoutes({ connection, live, prefs, log, language }) {
 
   // An approval card is waiting (app) or was answered (app: null) in a conversation.
   route('pending', ['POST'], async (request) => {
-    const { sessionId, app } = await body(request)
+    const { sessionId, app, title, text, options } = await body(request)
     if (typeof sessionId !== 'string' || !sessionId) throw new Error('missing sessionId')
-    await live.setPending(sessionId, typeof app === 'string' && app ? app : null)
+    const clean = Array.isArray(options)
+      ? options.filter(o => typeof o?.answer === 'string' && typeof o?.label === 'string').slice(0, 3).map(o => ({ answer: o.answer, label: o.label.slice(0, 40) }))
+      : []
+    await live.setPending(sessionId, typeof app === 'string' && app
+      ? { app, title: String(title ?? '').slice(0, 200), text: String(text ?? '').slice(0, 600), options: clean }
+      : null)
     return {}
+  })
+
+  // An answer the user picked in the progress card, for the page to give to the official question (once).
+  route('decision', ['GET'], async (request) => {
+    const sessionId = new URL(request.url, 'http://x/').searchParams.get('session') ?? ''
+    return { answer: live.takeDecision(sessionId) ?? null }
   })
 
   // The recommended answer for an approval, judged from what the user wrote in that conversation.

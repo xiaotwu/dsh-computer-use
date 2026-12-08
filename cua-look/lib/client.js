@@ -2,7 +2,8 @@ window.__ModuleLoader__.load({id:"dsh-cua-look",factory:require=>{var module={ex
 // Page part of dsh-cua-look: a floating approval card in front of the official Computer Use card, and a small
 // settings section. The card shows the official question and answers it only with the official answers,
 // through the same pending question the official card uses; it adds the app, a recommended answer, keyboard
-// shortcuts and a close button. Written directly in the DSH client module format (no build step).
+// shortcuts and a close button. While the progress card is up, it offers the same answers; one picked there
+// comes back here and is given to the question the same way. Written in the DSH client module format.
 const React = require('react')
 const { Button, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
 const h = React.createElement
@@ -179,19 +180,29 @@ function ApprovalCard({ matched, resolveText }) {
   const [recommend, setRecommend] = useState(undefined)
   const app = intent.subject?.name ?? ''
   const card = { pending, item, intent, recommend }
-  // Tell the plugin an approval waits (DSH comes back from the progress card), and ask for the recommendation.
+  // Ask for the recommendation.
   useEffect(() => {
     let live = true
-    if (sessionId) {
-      void api('pending', { sessionId, app: app || s.systemInput }).catch(() => {})
+    if (sessionId && item.id === 'cua-app-access') {
       api(`recommend?session=${encodeURIComponent(sessionId)}&app=${encodeURIComponent(app)}`)
-        .then(r => { if (live && item.id === 'cua-app-access') setRecommend(r.recommend ?? undefined) }).catch(() => {})
+        .then(r => { if (live) setRecommend(r.recommend ?? undefined) }).catch(() => {})
     }
-    return () => { live = false; if (sessionId) void api('pending', { sessionId, app: null }).catch(() => {}) }
+    return () => { live = false }
   }, [sessionId, item.id, app])
   useEffect(() => { open = card; bump(); return () => { if (open?.pending === pending) { open = undefined; bump() } } })
   const busy = useStore(() => answered.has(item.id + pending.key))
   const m = cardModel(card, resolveText)
+  // Tell the plugin an approval waits, with the official answers, so the progress card can offer them too; an
+  // answer picked there comes back here and goes to the official question like a click on this card.
+  useEffect(() => {
+    if (!sessionId) return undefined
+    const text = [m.detail, m.why].filter(Boolean).join('\n\n')
+    void api('pending', { sessionId, app: app || s.systemInput, title: m.title, text, options: m.options.map(o => ({ answer: o.answer, label: o.label })) }).catch(() => {})
+    const timer = setInterval(() => {
+      api(`decision?session=${encodeURIComponent(sessionId)}`).then(r => { if (r.answer) answer(card, r.answer) }).catch(() => {})
+    }, 400)
+    return () => { clearInterval(timer); void api('pending', { sessionId, app: null }).catch(() => {}) }
+  }, [sessionId, pending.key, m.title, m.why, m.options.length])
   const closeKeys = useKeys('cua-look.card.close')
   // The recommended answer leads; the rest keep their order.
   const order = [m.rec, ...m.options.map((_, i) => i).filter(i => i !== m.rec)]

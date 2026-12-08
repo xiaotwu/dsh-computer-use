@@ -76,11 +76,23 @@ test('progress card: opens on the first official action, waits for approvals in 
   assert.equal(enter.params.title, '打开国际象棋')
   assert.equal(enter.params.quiet, false, 'you were looking at DSH: it folds into the card')
 
-  // An approval waits: DSH comes back so it can be answered there, and the card says so.
-  await live.setPending('s1', 'Chess')
-  assert.deepEqual(helper.calls.filter(c => c.method === 'appVisibility').at(-1).params, { bundleId: HOST_BUNDLE_ID, hide: false, activate: true })
+  // An approval waits: the card offers the official answers, and DSH stays folded.
+  const options = [{ answer: 'Allow for this session', label: '在这个对话中允许' }, { answer: 'Always allow', label: '始终允许' }, { answer: 'Deny', label: '拒绝' }]
+  const shown = helper.calls.filter(c => c.method === 'appVisibility').length
+  await live.setPending('s1', { app: 'Chess', title: '允许使用 Chess？', text: '推荐：你要求使用 Chess', options })
   await settle()
-  assert.match(helper.calls.filter(c => c.method === 'mini').at(-1).params.status, /Chess/)
+  assert.equal(helper.calls.filter(c => c.method === 'appVisibility').length, shown, 'answerable in the card: DSH stays folded')
+  const asking = helper.calls.filter(c => c.method === 'mini').at(-1).params
+  assert.deepEqual([asking.takeover.done, asking.takeover.middle, asking.takeover.cancel], ['在这个对话中允许', '始终允许', '拒绝'])
+  assert.equal(asking.state, 'needs-input')
+  await live.onPanel({ action: 'takeover-middle' })
+  assert.equal(live.takeDecision('s1'), 'Always allow', 'the official answer goes to the page')
+  assert.equal(live.takeDecision('s1'), undefined, 'handed over once')
+  await live.setPending('s1', null)
+
+  // An approval the card cannot offer (one answer only) brings DSH back instead.
+  await live.setPending('s1', { app: 'Chess', options: [{ answer: 'OK', label: 'OK' }] })
+  assert.deepEqual(helper.calls.filter(c => c.method === 'appVisibility').at(-1).params, { bundleId: HOST_BUNDLE_ID, hide: false, activate: true })
   await live.setPending('s1', null)
   assert.equal(helper.calls.filter(c => c.method === 'appVisibility').at(-1).params.hide, true, 'answered: back into the card')
 
@@ -129,7 +141,7 @@ test('the plugin registers no tools and does not touch the Computer Use provider
   }
   apply(ctx, { dataDir: mkdtempSync(join(tmpdir(), 'cua-look-')), helperPath: '/nonexistent' })
   assert.deepEqual(touched.filter(x => x.startsWith('tools.') || x.startsWith('systemPrompt.') || x === 'computerUse'), [])
-  assert.deepEqual([...routes.keys()].sort(), ['/api/cua-look/app-locale', '/api/cua-look/pending', '/api/cua-look/recommend', '/api/cua-look/setting', '/api/cua-look/state'])
+  assert.deepEqual([...routes.keys()].sort(), ['/api/cua-look/app-locale', '/api/cua-look/decision', '/api/cua-look/pending', '/api/cua-look/recommend', '/api/cua-look/setting', '/api/cua-look/state'])
 
   const call = async (path, payload) => {
     const r = routes.get(`/api/cua-look/${path.split('?')[0]}`)
@@ -137,6 +149,7 @@ test('the plugin registers no tools and does not touch the Computer Use provider
     return (await r.fetch(payload === undefined ? new Request(url) : new Request(url, { method: 'POST', body: JSON.stringify(payload) }))).json()
   }
   assert.deepEqual((await call('state')).flags, { card: true, fold: true, recommend: true })
+  assert.equal((await call('decision?session=s9')).answer, null, 'no answer unless one was picked in the card')
   assert.equal((await call('setting', { name: 'fold', value: false })).fold, false)
   assert.equal((await call('setting', { name: 'tools', value: true })).ok, false, 'only the look settings exist')
   assert.equal((await call('recommend?session=s9&app=Chess')).recommend.pick, 'deny', 'nothing was asked in that conversation')
