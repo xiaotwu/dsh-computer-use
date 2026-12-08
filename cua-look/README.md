@@ -28,7 +28,7 @@ Everything follows DeepSeek Harness's interface language (English or Simplified 
 
 ```bash
 cd cua-look && pnpm pack
-"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add file:$PWD/dsh-cua-look-0.2.1.tgz
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add file:$PWD/dsh-cua-look-0.2.2.tgz
 ```
 
 Then restart DeepSeek Harness: a newly installed plugin's page part loads when the app starts.

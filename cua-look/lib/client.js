@@ -182,7 +182,11 @@ function OptionButton({ option, primary, shortcutId, disabled, onClick }) {
 }
 
 /** The card, drawn in the input area in front of the official one. */
-function ApprovalCard({ matched, resolveText }) {
+/** The page's text translator, set when the plugin starts (official texts come in several languages). */
+let cardResolveText = (text) => (typeof text === 'object' && text ? text[uiLocale().slice(0, 2)] ?? text.en ?? '' : text)
+
+function ApprovalCard({ matched }) {
+  const resolveText = cardResolveText
   const { pending, item, intent, sessionId } = matched
   const s = t()
   const [recommend, setRecommend] = useState(undefined)
@@ -306,19 +310,31 @@ exports.apply = function apply(ctx) {
 
   // The official card registers at priority -1; the lowest number renders, so this card comes first and the
   // official one stays as the fallback for anything this card does not recognise.
-  const resolveText = (text) => (ctx.locale?.resolveText ? ctx.locale.resolveText(text) : text?.[uiLocale().slice(0, 2)] ?? text?.en ?? '')
-  ctx.slots.inject('conversation.composer', () => {
-    const dispose = ctx.slots.register({
-      name: 'conversation.composer', priority: -2, select: selectApproval, inject: () => ({ resolveText }),
-    }, SafeApprovalCard)
-    diag('registered', 'conversation.composer priority -2')
-    return dispose
+  // DSH's translator when the plugin may use it; reading a service it did not declare can throw, so fall back to
+  // picking the right language from the official text ourselves.
+  const resolveText = (text) => {
+    if (typeof text !== 'object' || !text) return text ?? ''
+    try { if (ctx.locale?.resolveText) return ctx.locale.resolveText(text) } catch { /* not available here */ }
+    return text[uiLocale() === 'zh-CN' ? 'zh' : 'en'] ?? text[uiLocale()] ?? text.en ?? ''
+  }
+  // Registered the same way as cards that are known to work: the text translator reaches the card through this
+  // scope, not through an `inject` option.
+  cardResolveText = resolveText
+  const register = (slot, make) => ctx.slots.inject(slot, () => {
+    diag('inject', slot)
+    try {
+      const dispose = make()
+      diag('registered', slot)
+      return dispose
+    } catch (error) {
+      diag('register-error', `${slot}: ${error?.message ?? error}`)
+      throw error
+    }
   })
+  register('conversation.composer', () => ctx.slots.register({ name: 'conversation.composer', priority: -2, select: selectApproval }, SafeApprovalCard))
 
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id: 'dsh-cua-look', order: 62, label: () => t().nav,
-  }, LookSection))
-  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({ name: 'settings.section.icon', key: 'dsh-cua-look' }, Icon))
+  register('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'dsh-cua-look', order: 62, label: () => t().nav }, LookSection))
+  register('settings.section.icon', () => ctx.slots.register({ name: 'settings.section.icon', key: 'dsh-cua-look' }, Icon))
 
   ctx.inject(['shortcuts'], (scope) => {
     shortcutCatalog = scope.shortcuts.catalog
