@@ -194,9 +194,10 @@ function OptionButton({ option, primary, shortcutId, disabled, onClick }) {
 
 /** The card, drawn in the input area in front of the official one. */
 /**
- * Where the card goes in the conversation: right after the newest tool call row of this conversation (DSH's
- * conversation has no slot for that without replacing a row, so the card is mounted next to the row). If the
- * page's layout is not what this expects, there is no place and the card stays in the input area.
+ * Where the card goes in the conversation: right after the part of the conversation that holds the newest tool
+ * call (the whole step group, so collapsing the group does not hide the card). DSH's conversation has no slot for
+ * that without replacing a row, so the card is mounted there. If the page's layout is not what this expects,
+ * there is no place and the card stays in the input area.
  */
 function useInlineHost(sessionId) {
   const [host, setHost] = useState(null)
@@ -207,9 +208,14 @@ function useInlineHost(sessionId) {
       const scope = document.querySelector(`[data-conversation-session="${String(sessionId).replace(/["\\]/g, '')}"]`) ?? document
       const rows = scope.querySelectorAll('[data-chat-call-id]')
       const row = rows[rows.length - 1]
-      if (!row) { if (el) { el.remove(); el = undefined; setHost(null) } return }
+      // The conversation itself, not a step group's inner list: a card inside a collapsible group would be hidden
+      // with it. Mount after the item of the conversation that holds the running call (its whole step group).
+      const flow = [...scope.querySelectorAll('[data-chat-flow]')].find(f => !f.closest('[data-step-process]'))
+      let item = row
+      while (item && flow && item.parentElement !== flow) item = item.parentElement
+      if (!row || !flow || !item) { if (el) { el.remove(); el = undefined; setHost(null) } return }
       if (!el) { el = document.createElement('div'); el.className = 'dcl-inline'; el.dataset.cuaLookInline = '' }
-      if (!el.isConnected || el.previousElementSibling !== row) { row.after(el); setHost(el); diag('inline', 'after the running call', `inline ${sessionId}`) }
+      if (!el.isConnected || el.previousElementSibling !== item) { item.after(el); setHost(el); diag('inline', 'after the running step', `inline ${sessionId}`) }
     }
     place()
     const timer = setInterval(place, 500)

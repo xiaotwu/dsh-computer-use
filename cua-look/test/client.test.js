@@ -83,9 +83,13 @@ test('client: an answer picked in the progress card is given to the official que
 test('client: in a real page the card is mounted in the conversation, after the running call; the input area only points at it', async () => {
   const { JSDOM } = require('jsdom')
   const dom = new JSDOM(`<!doctype html><html lang="zh-CN"><body>
-    <div data-conversation-session="s1"><div class="rows">
-      <div data-chat-call-id="c1">run_code 1</div>
-      <div data-chat-call-id="c2">run_code 2</div>
+    <div data-conversation-session="s1"><div data-chat-flow="">
+      <div data-chat-flow-key="u1">user message</div>
+      <div data-chat-flow-key="g1" id="group"><div data-step-process="true"><div data-step-process-body="true"><div data-chat-flow="">
+        <div><div data-chat-call-id="c1">run_code 1</div></div>
+        <div><div data-chat-call-id="c2">run_code 2</div></div>
+      </div></div></div></div>
+      <div data-chat-flow-key="thinking" id="thinking">Deep diving…</div>
     </div></div><div id="composer"></div></body></html>`)
   const saved = { document: globalThis.document, window: globalThis.window }
   const { registered } = load()
@@ -101,7 +105,8 @@ test('client: in a real page the card is mounted in the conversation, after the 
     const doc = dom.window.document
     const inline = doc.querySelector('[data-cua-look-inline]')
     assert.ok(inline, 'mounted in the conversation')
-    assert.equal(inline.previousElementSibling.getAttribute('data-chat-call-id'), 'c2', 'right after the newest call row')
+    assert.equal(inline.previousElementSibling.id, 'group', 'in the conversation, right after the step group holding the running call')
+    assert.equal(inline.closest('[data-step-process]'), null, 'not inside the collapsible group')
     assert.ok(inline.querySelector('[data-cua-look-card]'), 'the card itself is there')
     assert.match(doc.getElementById('composer').textContent, /请在上方对话中回答/, 'the input area only points at it')
     assert.equal(doc.getElementById('composer').querySelector('[data-cua-look-card]'), null)
