@@ -26,6 +26,7 @@
     "scripts",
     "cordis.patch.yml",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE"
   ],
   "scripts": {
@@ -58,6 +59,7 @@
     }
   },
   "keywords": [
+    "dsh",
     "deepseek-harness",
     "dsh-plugin",
     "computer-use",

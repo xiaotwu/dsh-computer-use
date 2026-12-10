@@ -1,5 +1,7 @@
 # dsh-cua-look
 
+**English** | [简体中文](README.zh-CN.md)
+
 A look-and-feel companion for DeepSeek Harness's official **Computer Use (Experimental)**. It changes how Computer Use looks and how you answer it, and nothing about what it can do.
 
 ## What it adds
